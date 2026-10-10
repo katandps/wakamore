@@ -288,6 +288,7 @@ name = "bms_parser"
 version = "0.1.0"
 dependencies = [
  "bms-rs",
+ "play_chart",
 ]
 
 [[package]]

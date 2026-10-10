@@ -5,3 +5,5 @@ edition = "2024"
 
 [dependencies]
 bms-rs = "1.0.0"
+
+play_chart = { path = "../play_chart" }

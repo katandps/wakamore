@@ -1,28 +1,42 @@
 use std::{fs, io, path::Path};
 
+use play_chart::{PlayChart, PlayChartMetaData, PlayChartWarnings};
+
 #[derive(Debug)]
 pub struct Bms {
     inner: bms_rs::bms::model::Bms,
     warnings: Vec<String>,
 }
 
-impl Bms {
-    pub fn title(&self) -> Option<&str> {
+impl PlayChartMetaData for Bms {
+    fn title(&self) -> Option<&str> {
         self.inner.music_info.title.as_deref()
     }
 
-    pub fn artist(&self) -> Option<&str> {
+    fn sub_title(&self) -> Option<&str> {
+        self.inner.music_info.subtitle.as_deref()
+    }
+
+    fn artist(&self) -> Option<&str> {
         self.inner.music_info.artist.as_deref()
     }
 
-    pub fn genre(&self) -> Option<&str> {
-        self.inner.music_info.genre.as_deref()
+    fn sub_artist(&self) -> Option<&str> {
+        self.inner.music_info.sub_artist.as_deref()
     }
 
-    pub fn warnings(&self) -> &[String] {
+    fn genre(&self) -> Option<&str> {
+        self.inner.music_info.genre.as_deref()
+    }
+}
+
+impl PlayChartWarnings for Bms {
+    fn warnings(&self) -> &[String] {
         &self.warnings
     }
 }
+
+impl PlayChart for Bms {}
 
 /// Reads and parses a UTF-8 BMS file synchronously.
 /// Parsing failures are returned as `io::ErrorKind::InvalidData`.
