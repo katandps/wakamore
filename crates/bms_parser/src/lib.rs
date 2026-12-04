@@ -1,6 +1,6 @@
 use std::{fs, io, path::Path};
 
-use play_chart::{PlayChart, PlayChartMetaData, PlayChartWarnings};
+use play_chart::{FakeTimeline, PlayChart, PlayChartMetaData, PlayChartWarnings};
 
 #[derive(Debug)]
 pub struct Bms {
@@ -27,6 +27,10 @@ impl PlayChartMetaData for Bms {
 
     fn genre(&self) -> Option<&str> {
         self.inner.music_info.genre.as_deref()
+    }
+
+    fn timeline(&self) -> &impl play_chart::Timeline {
+        &FakeTimeline()
     }
 }
 
