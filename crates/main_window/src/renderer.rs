@@ -9,11 +9,6 @@ use winit::window::Window;
 use crate::renderer::image::{IMAGE_VERTEX_COUNT, ImageDrawOptions, ImageTexture, ImageVertex};
 use crate::renderer::rectangle::{RECTANGLE_VERTEX_COUNT, RectangleDrawOptions, RectangleVertex};
 
-pub enum DrawOptions {
-    Image(ImageDrawOptions<'static>),
-    Rectangle(RectangleDrawOptions),
-}
-
 #[derive(Clone, Copy)]
 pub struct Rect<T> {
     position: [T; 2],

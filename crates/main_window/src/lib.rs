@@ -1,10 +1,13 @@
-mod game_content;
 mod renderer;
 
-use crate::game_content::GameContent;
-use crate::renderer::{DrawOptions, GameRenderer};
+use crate::renderer::{
+    Color, GameRenderer, Rect,
+    image::{ImageDestination, ImageDrawOptions, ImageSource},
+    rectangle::RectangleDrawOptions,
+};
 use loop_manager::LoopManager;
 use play_core::AppState;
+use play_skin::{DrawOption, PlaySkin};
 use std::time::Instant;
 use winit::window::Window;
 use winit::{event::WindowEvent, event_loop::ActiveEventLoop};
@@ -14,7 +17,7 @@ const GAME_WINDOW_TITLE: &str = "wakamore: game";
 pub struct MainWindow {
     pub window: &'static Window,
     renderer: GameRenderer,
-    content: GameContent,
+    skin: PlaySkin,
     render_loop: LoopManager,
 }
 
@@ -30,7 +33,7 @@ impl MainWindow {
         MainWindow {
             window: game_window,
             renderer: game_renderer,
-            content: GameContent::new(),
+            skin: PlaySkin::new(),
             render_loop,
         }
     }
@@ -52,12 +55,43 @@ impl MainWindow {
     fn handle_redraw_requested(&mut self, app_state: &mut AppState) {
         let now = Instant::now();
         if self.render_loop.next_loop_is_came(now) {
-            let options = self.content.draw_options();
+            let options = self
+                .skin
+                .draw_options(app_state.play_core.gameplay_content());
             let rendered = if let Some(mut frame) = self.renderer.begin_frame() {
                 for option in &options {
                     match option {
-                        DrawOptions::Image(image_option) => frame.draw_image(image_option),
-                        DrawOptions::Rectangle(rect_option) => frame.draw_rectangle(rect_option),
+                        DrawOption::Image {
+                            path,
+                            source,
+                            destination,
+                            opacity,
+                        } => frame.draw_image(&ImageDrawOptions::new(
+                            ImageSource::new(
+                                path,
+                                Rect::new(source.x, source.y, source.width, source.height),
+                            ),
+                            ImageDestination::new(
+                                Rect::new(
+                                    destination.x,
+                                    destination.y,
+                                    destination.width,
+                                    destination.height,
+                                ),
+                                *opacity,
+                            ),
+                        )),
+                        DrawOption::Rectangle { destination, color } => {
+                            frame.draw_rectangle(&RectangleDrawOptions::new(
+                                Rect::new(
+                                    destination.x,
+                                    destination.y,
+                                    destination.width,
+                                    destination.height,
+                                ),
+                                Color::new(color[0], color[1], color[2], color[3]),
+                            ));
+                        }
                     }
                 }
                 frame.end_frame()

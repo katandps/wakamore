@@ -1488,6 +1488,7 @@ dependencies = [
  "image",
  "loop_manager",
  "play_core",
+ "play_skin",
  "wgpu",
  "winit",
 ]
@@ -2145,6 +2146,13 @@ name = "play_core"
 version = "0.1.0"
 dependencies = [
  "log",
+]
+
+[[package]]
+name = "play_skin"
+version = "0.1.0"
+dependencies = [
+ "play_core",
 ]
 
 [[package]]

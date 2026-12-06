@@ -12,3 +12,4 @@ winit.workspace = true
 
 loop_manager = { path = "../loop_manager" }
 play_core = { path = "../play_core" }
+play_skin = { path = "../play_skin" }
