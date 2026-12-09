@@ -6,16 +6,28 @@ pub use crate::performance::PerformanceCounter;
 #[derive(Default)]
 pub struct PlayCore {
     gameplay_content: GameplayContent,
+    events: GamePlayEvents,
 }
 
 impl PlayCore {
     pub fn new(gameplay_content: GameplayContent) -> Self {
-        Self { gameplay_content }
+        Self {
+            gameplay_content,
+            events: GamePlayEvents(Vec::new()),
+        }
     }
 
     pub fn receive_event(&mut self, event: PlayEvent) {
         log::info!("Received event: {:?}", event);
-        // Handle the received event here
+        match event {
+            PlayEvent::KeyPressed(key) => self.events.0.push(GamePlayEvent::KeyPressed(key)),
+            PlayEvent::KeyReleased(key) => self.events.0.push(GamePlayEvent::KeyReleased(key)),
+            PlayEvent::None => self.events.push(GamePlayEvent::None),
+        }
+    }
+
+    pub fn pop_event(&mut self) -> Option<GamePlayEvent> {
+        self.events.pop()
     }
 
     pub fn gameplay_content(&self) -> &GameplayContent {
@@ -211,6 +223,25 @@ pub enum KeyReleased {
     Key7,
     RightScratch,
     ToggleDebugWindow,
+}
+
+pub enum GamePlayEvent {
+    None,
+    KeyPressed(KeyPressed),
+    KeyReleased(KeyReleased),
+}
+
+#[derive(Default)]
+pub struct GamePlayEvents(Vec<GamePlayEvent>);
+
+impl GamePlayEvents {
+    pub fn push(&mut self, event: GamePlayEvent) {
+        self.0.push(event);
+    }
+
+    pub fn pop(&mut self) -> Option<GamePlayEvent> {
+        self.0.pop()
+    }
 }
 
 pub struct AppState {

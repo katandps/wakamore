@@ -1,4 +1,4 @@
-use play_core::{GameObject, JudgeLine, PlayCore};
+use play_core::{GameObject, GamePlayEvent, JudgeLine, KeyPressed, KeyReleased, PlayCore};
 
 const KEY_LANE_COUNT: usize = 7;
 const LANE_COUNT: usize = KEY_LANE_COUNT + 1;
@@ -10,6 +10,8 @@ const JUDGE_LINE_Y: f32 = -0.60;
 const NOTE_START_Y: f32 = 0.82;
 const NOTE_END_Y: f32 = JUDGE_LINE_Y + 0.04;
 const NOTE_HEIGHT: f32 = 0.08;
+const KEY_GLOW_HEIGHT: f32 = 0.24;
+const KEY_GLOW_LAYERS: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rect {
@@ -63,20 +65,72 @@ impl ImageRect {
     }
 }
 
-pub struct PlaySkin;
+pub struct PlaySkin {
+    key_states: [bool; LANE_COUNT],
+}
 
 impl PlaySkin {
     pub fn new() -> Self {
-        Self
+        Self {
+            key_states: [false; LANE_COUNT],
+        }
     }
 
-    pub fn draw_options(&self, core: &mut PlayCore) -> Vec<DrawOption> {
+    fn key_index(key: &KeyPressed) -> usize {
+        match key {
+            KeyPressed::Key1 => 0,
+            KeyPressed::Key2 => 1,
+            KeyPressed::Key3 => 2,
+            KeyPressed::Key4 => 3,
+            KeyPressed::Key5 => 4,
+            KeyPressed::Key6 => 5,
+            KeyPressed::Key7 => 6,
+            KeyPressed::RightScratch => 7,
+        }
+    }
+
+    fn key_index_from_released(key: &KeyReleased) -> Option<usize> {
+        match key {
+            KeyReleased::Key1 => Some(0),
+            KeyReleased::Key2 => Some(1),
+            KeyReleased::Key3 => Some(2),
+            KeyReleased::Key4 => Some(3),
+            KeyReleased::Key5 => Some(4),
+            KeyReleased::Key6 => Some(5),
+            KeyReleased::Key7 => Some(6),
+            KeyReleased::RightScratch => Some(7),
+            KeyReleased::ToggleDebugWindow => None,
+        }
+    }
+
+    pub fn draw_options(&mut self, core: &mut PlayCore) -> Vec<DrawOption> {
+        let mut events = Vec::new();
+        while let Some(event) = core.pop_event() {
+            events.push(event);
+        }
+        // pop_event returns the newest event first; apply changes chronologically.
+        for event in events.into_iter().rev() {
+            match event {
+                GamePlayEvent::KeyPressed(p) => {
+                    self.key_states[Self::key_index(&p)] = true;
+                }
+                GamePlayEvent::KeyReleased(r) => {
+                    if let Some(idx) = Self::key_index_from_released(&r) {
+                        self.key_states[idx] = false;
+                    }
+                }
+                GamePlayEvent::None => {}
+            }
+        }
+
         let content = core.gameplay_content();
         let mode = content.single7keys_right_scratch();
         let elapsed_seconds = content.elapsed().as_secs_f32();
         let object_count =
             mode.keys().iter().map(Vec::len).sum::<usize>() + mode.right_scratch().len();
-        let mut options = Vec::with_capacity(LANE_COUNT + object_count + 2);
+        let glow_count = self.key_states.iter().filter(|&&pressed| pressed).count();
+        let mut options =
+            Vec::with_capacity(LANE_COUNT + glow_count * KEY_GLOW_LAYERS + object_count + 2);
         options.push(DrawOption::Rectangle {
             destination: Rect::new(-0.47, 0.96, 0.94, 1.92),
             color: [0.06, 0.07, 0.10, 1.0],
@@ -84,6 +138,7 @@ impl PlaySkin {
 
         let field_width = LANE_COUNT as f32 * LANE_WIDTH + (LANE_COUNT - 1) as f32 * LANE_GAP;
         let first_lane_x = -field_width / 2.0;
+
         for lane in 0..LANE_COUNT {
             let lane_x = first_lane_x + lane as f32 * (LANE_WIDTH + LANE_GAP);
             let shade = if lane == KEY_LANE_COUNT {
@@ -97,6 +152,26 @@ impl PlaySkin {
                 destination: Rect::new(lane_x, LANE_TOP, LANE_WIDTH, 1.74),
                 color: [shade, shade + 0.02, shade + 0.04, 1.0],
             });
+        }
+
+        for (lane, &pressed) in self.key_states.iter().enumerate() {
+            if !pressed {
+                continue;
+            }
+            let lane_x = first_lane_x + lane as f32 * (LANE_WIDTH + LANE_GAP);
+            for layer in 0..KEY_GLOW_LAYERS {
+                let intensity = layer as f32 / KEY_GLOW_LAYERS as f32;
+                let height = KEY_GLOW_HEIGHT * (1.0 - intensity);
+                options.push(DrawOption::Rectangle {
+                    destination: Rect::new(
+                        lane_x,
+                        JUDGE_LINE_Y - 0.0125 + height / 2.0,
+                        LANE_WIDTH,
+                        height,
+                    ),
+                    color: [1.0, 0.3 + intensity * 0.5, 0.15, 0.06 + intensity * 0.18],
+                });
+            }
         }
 
         for (lane, object) in mode.objects() {
@@ -132,8 +207,11 @@ fn draw_judge_line(_judge_line: &JudgeLine) -> DrawOption {
 
 #[cfg(test)]
 mod tests {
-    use super::{DrawOption, PlaySkin};
-    use play_core::{GameObject, GameplayContent, Note, PlayCore, Single7KeysRightScratch};
+    use super::{DrawOption, JUDGE_LINE_Y, LANE_COUNT, LANE_WIDTH, PlaySkin, draw_judge_line};
+    use play_core::{
+        GameObject, GameplayContent, JudgeLine, KeyPressed, KeyReleased, Note, PlayCore, PlayEvent,
+        Single7KeysRightScratch,
+    };
     use std::time::Duration;
 
     #[test]
@@ -161,5 +239,72 @@ mod tests {
         assert_eq!(notes.len(), 2);
         assert!((notes[0].x - key_note_x).abs() < 0.001);
         assert!((notes[1].x - scratch_note_x).abs() < 0.001);
+    }
+
+    #[test]
+    fn pressed_lanes_glow_near_judge_line_behind_notes() {
+        let mut keys: [Vec<GameObject>; 7] = std::array::from_fn(|_| Vec::new());
+        keys[0].push(GameObject::Note(Note::new(Duration::from_secs(2))));
+        let mut core = PlayCore::new(GameplayContent::new(Single7KeysRightScratch::new(
+            keys,
+            Vec::new(),
+        )));
+        let mut skin = PlaySkin::new();
+        let idle = skin.draw_options(&mut core);
+        core.receive_event(PlayEvent::KeyPressed(KeyPressed::Key1));
+        core.receive_event(PlayEvent::KeyPressed(KeyPressed::RightScratch));
+        let pressed = skin.draw_options(&mut core);
+
+        assert_eq!(pressed[..=LANE_COUNT], idle[..=LANE_COUNT]);
+        let note_index = pressed
+            .iter()
+            .position(|option| matches!(option, DrawOption::Image { .. }))
+            .unwrap();
+        let glows = &pressed[LANE_COUNT + 1..note_index];
+        assert!(!glows.is_empty());
+        let first_lane_x = -(8.0 * 0.105 + 7.0 * 0.005) / 2.0;
+        let scratch_x = first_lane_x + 7.0 * (0.105 + 0.005);
+        for option in glows {
+            let DrawOption::Rectangle { destination, color } = option else {
+                panic!("glow must be a rectangle");
+            };
+            assert!(
+                (destination.x - first_lane_x).abs() < 0.001
+                    || (destination.x - scratch_x).abs() < 0.001
+            );
+            assert_eq!(destination.width, LANE_WIDTH);
+            assert!(destination.y <= JUDGE_LINE_Y + 0.13);
+            assert!(destination.y - destination.height >= JUDGE_LINE_Y - 0.15);
+            assert!(color[3] > 0.0 && color[3] < 1.0);
+        }
+        assert_eq!(pressed[note_index..].len(), 2);
+        assert_eq!(pressed.last(), Some(&draw_judge_line(&JudgeLine)));
+
+        let held = skin.draw_options(&mut core);
+        assert_eq!(&held[LANE_COUNT + 1..note_index], glows);
+        core.receive_event(PlayEvent::KeyReleased(KeyReleased::Key1));
+        core.receive_event(PlayEvent::KeyReleased(KeyReleased::RightScratch));
+        let released = skin.draw_options(&mut core);
+        assert_eq!(released.len(), idle.len());
+        assert_eq!(released[..=LANE_COUNT], idle[..=LANE_COUNT]);
+    }
+
+    #[test]
+    fn latest_input_in_a_frame_determines_glow() {
+        let mut core = PlayCore::new(GameplayContent::new(Single7KeysRightScratch::new(
+            std::array::from_fn(|_| Vec::new()),
+            Vec::new(),
+        )));
+        let mut skin = PlaySkin::new();
+        let idle = skin.draw_options(&mut core);
+        core.receive_event(PlayEvent::KeyPressed(KeyPressed::Key2));
+        core.receive_event(PlayEvent::KeyReleased(KeyReleased::Key2));
+        assert_eq!(skin.draw_options(&mut core), idle);
+
+        core.receive_event(PlayEvent::KeyReleased(KeyReleased::Key2));
+        core.receive_event(PlayEvent::KeyPressed(KeyPressed::Key2));
+        core.receive_event(PlayEvent::None);
+        core.receive_event(PlayEvent::KeyReleased(KeyReleased::ToggleDebugWindow));
+        assert!(skin.draw_options(&mut core).len() > idle.len());
     }
 }
