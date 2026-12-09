@@ -9,6 +9,10 @@ pub struct PlayCore {
 }
 
 impl PlayCore {
+    pub fn new(gameplay_content: GameplayContent) -> Self {
+        Self { gameplay_content }
+    }
+
     pub fn receive_event(&mut self, event: PlayEvent) {
         log::info!("Received event: {:?}", event);
         // Handle the received event here

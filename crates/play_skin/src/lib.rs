@@ -1,4 +1,4 @@
-use play_core::{GameObject, GameplayContent, JudgeLine};
+use play_core::{GameObject, JudgeLine, PlayCore};
 
 const KEY_LANE_COUNT: usize = 7;
 const LANE_COUNT: usize = KEY_LANE_COUNT + 1;
@@ -70,7 +70,8 @@ impl PlaySkin {
         Self
     }
 
-    pub fn draw_options(&self, content: &GameplayContent) -> Vec<DrawOption> {
+    pub fn draw_options(&self, core: &mut PlayCore) -> Vec<DrawOption> {
+        let content = core.gameplay_content();
         let mode = content.single7keys_right_scratch();
         let elapsed_seconds = content.elapsed().as_secs_f32();
         let object_count =
@@ -132,7 +133,7 @@ fn draw_judge_line(_judge_line: &JudgeLine) -> DrawOption {
 #[cfg(test)]
 mod tests {
     use super::{DrawOption, PlaySkin};
-    use play_core::{GameObject, GameplayContent, Note, Single7KeysRightScratch};
+    use play_core::{GameObject, GameplayContent, Note, PlayCore, Single7KeysRightScratch};
     use std::time::Duration;
 
     #[test]
@@ -143,7 +144,8 @@ mod tests {
             keys,
             vec![GameObject::Note(Note::new(Duration::from_secs(2)))],
         ));
-        let options = PlaySkin::new().draw_options(&content);
+        let mut core = PlayCore::new(content);
+        let options = PlaySkin::new().draw_options(&mut core);
         let notes: Vec<_> = options
             .iter()
             .filter_map(|option| match option {
