@@ -43,6 +43,6 @@ F12 でデバッグウィンドウを表示・非表示にできます。デバ�
 
 - `crates/app/src/main.rs` はウィンドウの生成、イベントの振り分け、更新・描画タイマーを管理します。
 - `crates/main_window/src/lib.rs` はゲームウィンドウとイベントを管理し、`crates/main_window/src/renderer.rs` は wgpu による描画を行います。
-- `crates/play_core` はレーン、ノート、判定ラインなどのゲームプレイ内容を定義します。
+- `crates/play_core` はゲームプレイ内容を定義し、`Single7KeysRightScratch` が7鍵盤＋右スクラッチと各レーン内のオブジェクトを保持します。
 - `crates/play_skin/src/lib.rs` は `play_core` の内容を画面レイアウトと描画指示に変換します。
 - `crates/debug_window` はデバッグウィンドウの表示とパフォーマンス情報を管理します。

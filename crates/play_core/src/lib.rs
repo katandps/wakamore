@@ -21,50 +21,34 @@ impl PlayCore {
 
 pub struct GameplayContent {
     started_at: Instant,
-    lane_count: usize,
-    notes: Vec<Note>,
-    judge_line: JudgeLine,
+    single7keys_right_scratch: Single7KeysRightScratch,
 }
 
 impl Default for GameplayContent {
     fn default() -> Self {
-        Self::new(
-            7,
-            vec![
-                Note::new(3, Duration::from_secs(2)),
-                Note::new(1, Duration::from_secs(4)),
-                Note::new(5, Duration::from_secs(6)),
-                Note::new(2, Duration::from_secs(8)),
-            ],
-        )
+        let mut keys: [Vec<GameObject>; 7] = std::array::from_fn(|_| Vec::new());
+        keys[3].push(GameObject::Note(Note::new(Duration::from_secs(2))));
+        keys[1].push(GameObject::Note(Note::new(Duration::from_secs(4))));
+        keys[5].push(GameObject::Note(Note::new(Duration::from_secs(6))));
+        keys[2].push(GameObject::Note(Note::new(Duration::from_secs(8))));
+
+        Self::new(Single7KeysRightScratch::new(
+            keys,
+            vec![GameObject::Note(Note::new(Duration::from_secs(10)))],
+        ))
     }
 }
 
 impl GameplayContent {
-    pub fn new(lane_count: usize, notes: Vec<Note>) -> Self {
-        assert!(lane_count > 0, "レーン数は1以上である必要があります");
-        assert!(
-            notes.iter().all(|note| note.lane < lane_count),
-            "ノートのレーン番号がレーン数の範囲外です"
-        );
+    pub fn new(single7keys_right_scratch: Single7KeysRightScratch) -> Self {
         Self {
             started_at: Instant::now(),
-            lane_count,
-            notes,
-            judge_line: JudgeLine,
+            single7keys_right_scratch,
         }
     }
 
-    pub fn lane_count(&self) -> usize {
-        self.lane_count
-    }
-
-    pub fn notes(&self) -> &[Note] {
-        &self.notes
-    }
-
-    pub fn judge_line(&self) -> &JudgeLine {
-        &self.judge_line
+    pub fn single7keys_right_scratch(&self) -> &Single7KeysRightScratch {
+        &self.single7keys_right_scratch
     }
 
     pub fn elapsed(&self) -> Duration {
@@ -72,19 +56,126 @@ impl GameplayContent {
     }
 }
 
+pub struct Single7KeysRightScratch {
+    keys: [Vec<GameObject>; 7],
+    right_scratch: Vec<GameObject>,
+    judge_line: JudgeLine,
+}
+
+impl Single7KeysRightScratch {
+    pub fn new(keys: [Vec<GameObject>; 7], right_scratch: Vec<GameObject>) -> Self {
+        Self {
+            keys,
+            right_scratch,
+            judge_line: JudgeLine,
+        }
+    }
+
+    pub fn keys(&self) -> &[Vec<GameObject>; 7] {
+        &self.keys
+    }
+
+    pub fn right_scratch(&self) -> &[GameObject] {
+        &self.right_scratch
+    }
+
+    pub fn judge_line(&self) -> &JudgeLine {
+        &self.judge_line
+    }
+
+    pub fn objects(&self) -> impl Iterator<Item = (Single7KeysRightScratchLane, &GameObject)> + '_ {
+        self.keys
+            .iter()
+            .enumerate()
+            .flat_map(|(index, objects)| {
+                let lane = Single7KeysRightScratchLane::KEY_LANES[index];
+                objects.iter().map(move |object| (lane, object))
+            })
+            .chain(
+                self.right_scratch
+                    .iter()
+                    .map(|object| (Single7KeysRightScratchLane::RightScratch, object)),
+            )
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Single7KeysRightScratchLane {
+    Key1,
+    Key2,
+    Key3,
+    Key4,
+    Key5,
+    Key6,
+    Key7,
+    RightScratch,
+}
+
+impl Single7KeysRightScratchLane {
+    const KEY_LANES: [Self; 7] = [
+        Self::Key1,
+        Self::Key2,
+        Self::Key3,
+        Self::Key4,
+        Self::Key5,
+        Self::Key6,
+        Self::Key7,
+    ];
+
+    pub const fn index(self) -> usize {
+        match self {
+            Self::Key1 => 0,
+            Self::Key2 => 1,
+            Self::Key3 => 2,
+            Self::Key4 => 3,
+            Self::Key5 => 4,
+            Self::Key6 => 5,
+            Self::Key7 => 6,
+            Self::RightScratch => 7,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GameObject {
+    Note(Note),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Note {
-    pub lane: usize,
     pub hit_at: Duration,
 }
 
 impl Note {
-    pub const fn new(lane: usize, hit_at: Duration) -> Self {
-        Self { lane, hit_at }
+    pub const fn new(hit_at: Duration) -> Self {
+        Self { hit_at }
     }
 }
 
 pub struct JudgeLine;
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        GameObject, GameplayContent, Note, Single7KeysRightScratch, Single7KeysRightScratchLane,
+    };
+    use std::time::Duration;
+
+    #[test]
+    fn gameplay_objects_are_owned_by_the_mode_lanes() {
+        let mut keys: [Vec<GameObject>; 7] = std::array::from_fn(|_| Vec::new());
+        keys[2].push(GameObject::Note(Note::new(Duration::from_secs(1))));
+        let content = GameplayContent::new(Single7KeysRightScratch::new(
+            keys,
+            vec![GameObject::Note(Note::new(Duration::from_secs(2)))],
+        ));
+
+        let objects: Vec<_> = content.single7keys_right_scratch().objects().collect();
+        assert_eq!(objects.len(), 2);
+        assert_eq!(objects[0].0, Single7KeysRightScratchLane::Key3);
+        assert_eq!(objects[1].0, Single7KeysRightScratchLane::RightScratch);
+    }
+}
 
 #[derive(Debug)]
 pub enum PlayEvent {
