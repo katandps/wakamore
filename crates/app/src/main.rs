@@ -90,7 +90,17 @@ impl ApplicationHandler<PlayEvent> for App {
             if event.state == ElementState::Pressed {
                 let key_event = match event.physical_key {
                     PhysicalKey::Code(KeyCode::F12) => PlayEvent::None,
-                    _ => PlayEvent::KeyPressed(KeyPressed::Key1),
+                    PhysicalKey::Code(KeyCode::KeyS) => PlayEvent::KeyPressed(KeyPressed::Key1),
+                    PhysicalKey::Code(KeyCode::KeyD) => PlayEvent::KeyPressed(KeyPressed::Key2),
+                    PhysicalKey::Code(KeyCode::KeyF) => PlayEvent::KeyPressed(KeyPressed::Key3),
+                    PhysicalKey::Code(KeyCode::Space) => PlayEvent::KeyPressed(KeyPressed::Key4),
+                    PhysicalKey::Code(KeyCode::KeyJ) => PlayEvent::KeyPressed(KeyPressed::Key5),
+                    PhysicalKey::Code(KeyCode::KeyK) => PlayEvent::KeyPressed(KeyPressed::Key6),
+                    PhysicalKey::Code(KeyCode::KeyL) => PlayEvent::KeyPressed(KeyPressed::Key7),
+                    PhysicalKey::Code(KeyCode::Semicolon) => {
+                        PlayEvent::KeyPressed(KeyPressed::RightScratch)
+                    }
+                    _ => PlayEvent::None,
                 };
                 self.user_event(event_loop, key_event);
             } else if event.state == ElementState::Released {
@@ -98,7 +108,17 @@ impl ApplicationHandler<PlayEvent> for App {
                     PhysicalKey::Code(KeyCode::F12) => {
                         PlayEvent::KeyReleased(KeyReleased::ToggleDebugWindow)
                     }
-                    _ => PlayEvent::KeyReleased(KeyReleased::Key1),
+                    PhysicalKey::Code(KeyCode::KeyS) => PlayEvent::KeyReleased(KeyReleased::Key1),
+                    PhysicalKey::Code(KeyCode::KeyD) => PlayEvent::KeyReleased(KeyReleased::Key2),
+                    PhysicalKey::Code(KeyCode::KeyF) => PlayEvent::KeyReleased(KeyReleased::Key3),
+                    PhysicalKey::Code(KeyCode::Space) => PlayEvent::KeyReleased(KeyReleased::Key4),
+                    PhysicalKey::Code(KeyCode::KeyJ) => PlayEvent::KeyReleased(KeyReleased::Key5),
+                    PhysicalKey::Code(KeyCode::KeyK) => PlayEvent::KeyReleased(KeyReleased::Key6),
+                    PhysicalKey::Code(KeyCode::KeyL) => PlayEvent::KeyReleased(KeyReleased::Key7),
+                    PhysicalKey::Code(KeyCode::Semicolon) => {
+                        PlayEvent::KeyReleased(KeyReleased::RightScratch)
+                    }
+                    _ => PlayEvent::None,
                 };
                 self.user_event(event_loop, key_event);
             }

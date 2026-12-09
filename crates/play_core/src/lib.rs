@@ -187,11 +187,25 @@ pub enum PlayEvent {
 #[derive(Debug)]
 pub enum KeyPressed {
     Key1,
+    Key2,
+    Key3,
+    Key4,
+    Key5,
+    Key6,
+    Key7,
+    RightScratch,
 }
 
 #[derive(Debug)]
 pub enum KeyReleased {
     Key1,
+    Key2,
+    Key3,
+    Key4,
+    Key5,
+    Key6,
+    Key7,
+    RightScratch,
     ToggleDebugWindow,
 }
 
