@@ -1,4 +1,5 @@
 use play_core::{GameObject, GamePlayEvent, JudgeLine, KeyPressed, KeyReleased, PlayCore};
+use std::time::Duration;
 
 const KEY_LANE_COUNT: usize = 7;
 const LANE_COUNT: usize = KEY_LANE_COUNT + 1;
@@ -12,6 +13,7 @@ const NOTE_END_Y: f32 = JUDGE_LINE_Y + 0.04;
 const NOTE_HEIGHT: f32 = 0.08;
 const KEY_GLOW_HEIGHT: f32 = 0.24;
 const KEY_GLOW_LAYERS: usize = 8;
+const JUDGEMENT_DISPLAY_TIME: Duration = Duration::from_millis(300);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rect {
@@ -67,12 +69,14 @@ impl ImageRect {
 
 pub struct PlaySkin {
     key_states: [bool; LANE_COUNT],
+    judged_at: [Option<Duration>; LANE_COUNT],
 }
 
 impl PlaySkin {
     pub fn new() -> Self {
         Self {
             key_states: [false; LANE_COUNT],
+            judged_at: [None; LANE_COUNT],
         }
     }
 
@@ -119,13 +123,19 @@ impl PlaySkin {
                         self.key_states[idx] = false;
                     }
                 }
+                GamePlayEvent::NoteJudged {
+                    lane, pressed_at, ..
+                } => {
+                    self.judged_at[lane.index()] = Some(pressed_at);
+                }
                 GamePlayEvent::None => {}
             }
         }
 
         let content = core.gameplay_content();
         let mode = content.single7keys_right_scratch();
-        let elapsed_seconds = content.elapsed().as_secs_f32();
+        let elapsed = content.elapsed();
+        let elapsed_seconds = elapsed.as_secs_f32();
         let object_count =
             mode.keys().iter().map(Vec::len).sum::<usize>() + mode.right_scratch().len();
         let glow_count = self.key_states.iter().filter(|&&pressed| pressed).count();
@@ -194,8 +204,36 @@ impl PlaySkin {
 
         options.push(draw_judge_line(mode.judge_line()));
 
+        for (lane, judged_at) in self.judged_at.iter_mut().enumerate() {
+            if let Some(pressed_at) = *judged_at {
+                if let Some(indicator) = draw_judgement(lane, pressed_at, elapsed) {
+                    options.push(indicator);
+                } else if elapsed
+                    .checked_sub(pressed_at)
+                    .is_some_and(|age| age >= JUDGEMENT_DISPLAY_TIME)
+                {
+                    *judged_at = None;
+                }
+            }
+        }
+
         options
     }
+}
+
+fn draw_judgement(lane: usize, pressed_at: Duration, elapsed: Duration) -> Option<DrawOption> {
+    let age = elapsed.checked_sub(pressed_at)?;
+    if age >= JUDGEMENT_DISPLAY_TIME {
+        return None;
+    }
+
+    let field_width = LANE_COUNT as f32 * LANE_WIDTH + (LANE_COUNT - 1) as f32 * LANE_GAP;
+    let lane_x = -field_width / 2.0 + lane as f32 * (LANE_WIDTH + LANE_GAP);
+    let opacity = 1.0 - age.as_secs_f32() / JUDGEMENT_DISPLAY_TIME.as_secs_f32();
+    Some(DrawOption::Rectangle {
+        destination: Rect::new(lane_x, JUDGE_LINE_Y + 0.18, LANE_WIDTH, 0.045),
+        color: [0.2, 0.95, 1.0, opacity],
+    })
 }
 
 fn draw_judge_line(_judge_line: &JudgeLine) -> DrawOption {
@@ -207,7 +245,10 @@ fn draw_judge_line(_judge_line: &JudgeLine) -> DrawOption {
 
 #[cfg(test)]
 mod tests {
-    use super::{DrawOption, JUDGE_LINE_Y, LANE_COUNT, LANE_WIDTH, PlaySkin, draw_judge_line};
+    use super::{
+        DrawOption, JUDGE_LINE_Y, JUDGEMENT_DISPLAY_TIME, LANE_COUNT, LANE_WIDTH, PlaySkin,
+        draw_judge_line, draw_judgement,
+    };
     use play_core::{
         GameObject, GameplayContent, JudgeLine, KeyPressed, KeyReleased, Note, PlayCore, PlayEvent,
         Single7KeysRightScratch,
@@ -306,5 +347,86 @@ mod tests {
         core.receive_event(PlayEvent::None);
         core.receive_event(PlayEvent::KeyReleased(KeyReleased::ToggleDebugWindow));
         assert!(skin.draw_options(&mut core).len() > idle.len());
+    }
+
+    #[test]
+    fn judged_note_disappears_while_pressed_lane_glows() {
+        let mut keys: [Vec<GameObject>; 7] = std::array::from_fn(|_| Vec::new());
+        keys[0].push(GameObject::Note(Note::new(Duration::from_millis(50))));
+        let mut core = PlayCore::new(GameplayContent::new(Single7KeysRightScratch::new(
+            keys,
+            Vec::new(),
+        )));
+        let mut skin = PlaySkin::new();
+        let idle = skin.draw_options(&mut core);
+        assert!(
+            idle.iter()
+                .any(|option| matches!(option, DrawOption::Image { .. }))
+        );
+
+        core.receive_event(PlayEvent::KeyPressed(KeyPressed::Key1));
+        let pressed = skin.draw_options(&mut core);
+        assert!(
+            !pressed
+                .iter()
+                .any(|option| matches!(option, DrawOption::Image { .. }))
+        );
+        assert!(pressed.len() > idle.len());
+    }
+
+    #[test]
+    fn judgements_appear_on_their_lanes_independently_of_key_glow() {
+        let mut keys: [Vec<GameObject>; 7] = std::array::from_fn(|_| Vec::new());
+        keys[0].push(GameObject::Note(Note::new(Duration::from_millis(50))));
+        let mut core = PlayCore::new(GameplayContent::new(Single7KeysRightScratch::new(
+            keys,
+            vec![GameObject::Note(Note::new(Duration::from_millis(50)))],
+        )));
+        let mut skin = PlaySkin::new();
+
+        core.receive_event(PlayEvent::KeyPressed(KeyPressed::Key1));
+        core.receive_event(PlayEvent::KeyReleased(KeyReleased::Key1));
+        core.receive_event(PlayEvent::KeyPressed(KeyPressed::RightScratch));
+        core.receive_event(PlayEvent::KeyReleased(KeyReleased::RightScratch));
+        core.receive_event(PlayEvent::KeyPressed(KeyPressed::Key2));
+        core.receive_event(PlayEvent::KeyReleased(KeyReleased::Key2));
+        let options = skin.draw_options(&mut core);
+
+        let indicators: Vec<_> = options
+            .iter()
+            .filter_map(|option| match option {
+                DrawOption::Rectangle { destination, color } if color[..3] == [0.2, 0.95, 1.0] => {
+                    Some(destination)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(indicators.len(), 2);
+        let first_lane_x = -(8.0 * 0.105 + 7.0 * 0.005) / 2.0;
+        assert!((indicators[0].x - first_lane_x).abs() < 0.001);
+        assert!((indicators[1].x - (first_lane_x + 7.0 * (0.105 + 0.005))).abs() < 0.001);
+        assert!(skin.key_states.iter().all(|pressed| !pressed));
+        assert!(skin.judged_at[1].is_none());
+    }
+
+    #[test]
+    fn judgement_indicator_fades_and_expires() {
+        let pressed_at = Duration::from_secs(1);
+        let initial = draw_judgement(0, pressed_at, pressed_at).unwrap();
+        let halfway =
+            draw_judgement(0, pressed_at, pressed_at + JUDGEMENT_DISPLAY_TIME / 2).unwrap();
+        let DrawOption::Rectangle { color: initial, .. } = initial else {
+            panic!("expected judgement rectangle");
+        };
+        let DrawOption::Rectangle { color: halfway, .. } = halfway else {
+            panic!("expected judgement rectangle");
+        };
+        assert_eq!(initial[3], 1.0);
+        assert!((halfway[3] - 0.5).abs() < 0.001);
+        assert_eq!(
+            draw_judgement(0, pressed_at, pressed_at + JUDGEMENT_DISPLAY_TIME),
+            None
+        );
+        assert_eq!(draw_judgement(0, pressed_at, Duration::ZERO), None);
     }
 }

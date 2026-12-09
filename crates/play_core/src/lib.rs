@@ -3,6 +3,8 @@ use std::time::{Duration, Instant};
 pub mod performance;
 pub use crate::performance::PerformanceCounter;
 
+const JUDGE_WINDOW: Duration = Duration::from_millis(100);
+
 #[derive(Default)]
 pub struct PlayCore {
     gameplay_content: GameplayContent,
@@ -20,7 +22,22 @@ impl PlayCore {
     pub fn receive_event(&mut self, event: PlayEvent) {
         log::info!("Received event: {:?}", event);
         match event {
-            PlayEvent::KeyPressed(key) => self.events.0.push(GamePlayEvent::KeyPressed(key)),
+            PlayEvent::KeyPressed(key) => {
+                let lane = Single7KeysRightScratchLane::from(&key);
+                let pressed_at = self.gameplay_content.elapsed();
+                self.events.push(GamePlayEvent::KeyPressed(key));
+                if let Some(note) = self
+                    .gameplay_content
+                    .single7keys_right_scratch
+                    .judge_note(lane, pressed_at)
+                {
+                    self.events.push(GamePlayEvent::NoteJudged {
+                        lane,
+                        note,
+                        pressed_at,
+                    });
+                }
+            }
             PlayEvent::KeyReleased(key) => self.events.0.push(GamePlayEvent::KeyReleased(key)),
             PlayEvent::None => self.events.push(GamePlayEvent::None),
         }
@@ -113,6 +130,29 @@ impl Single7KeysRightScratch {
                     .map(|object| (Single7KeysRightScratchLane::RightScratch, object)),
             )
     }
+
+    fn judge_note(
+        &mut self,
+        lane: Single7KeysRightScratchLane,
+        pressed_at: Duration,
+    ) -> Option<Note> {
+        let objects = match lane {
+            Single7KeysRightScratchLane::RightScratch => &mut self.right_scratch,
+            _ => &mut self.keys[lane.index()],
+        };
+        let index = objects
+            .iter()
+            .enumerate()
+            .filter_map(|(index, object)| {
+                let GameObject::Note(note) = object;
+                let distance = note.hit_at.abs_diff(pressed_at);
+                (distance <= JUDGE_WINDOW).then_some((index, distance, note.hit_at))
+            })
+            .min_by_key(|&(_, distance, hit_at)| (distance, hit_at))
+            .map(|(index, _, _)| index)?;
+        let GameObject::Note(note) = objects.remove(index);
+        Some(note)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -152,6 +192,21 @@ impl Single7KeysRightScratchLane {
     }
 }
 
+impl From<&KeyPressed> for Single7KeysRightScratchLane {
+    fn from(key: &KeyPressed) -> Self {
+        match key {
+            KeyPressed::Key1 => Self::Key1,
+            KeyPressed::Key2 => Self::Key2,
+            KeyPressed::Key3 => Self::Key3,
+            KeyPressed::Key4 => Self::Key4,
+            KeyPressed::Key5 => Self::Key5,
+            KeyPressed::Key6 => Self::Key6,
+            KeyPressed::Key7 => Self::Key7,
+            KeyPressed::RightScratch => Self::RightScratch,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GameObject {
     Note(Note),
@@ -173,7 +228,8 @@ pub struct JudgeLine;
 #[cfg(test)]
 mod tests {
     use super::{
-        GameObject, GameplayContent, Note, Single7KeysRightScratch, Single7KeysRightScratchLane,
+        GameObject, GamePlayEvent, GameplayContent, KeyPressed, KeyReleased, Note, PlayCore,
+        PlayEvent, Single7KeysRightScratch, Single7KeysRightScratchLane,
     };
     use std::time::Duration;
 
@@ -190,6 +246,109 @@ mod tests {
         assert_eq!(objects.len(), 2);
         assert_eq!(objects[0].0, Single7KeysRightScratchLane::Key3);
         assert_eq!(objects[1].0, Single7KeysRightScratchLane::RightScratch);
+    }
+
+    #[test]
+    fn pressed_keys_map_to_their_lanes() {
+        let keys = [
+            KeyPressed::Key1,
+            KeyPressed::Key2,
+            KeyPressed::Key3,
+            KeyPressed::Key4,
+            KeyPressed::Key5,
+            KeyPressed::Key6,
+            KeyPressed::Key7,
+            KeyPressed::RightScratch,
+        ];
+        for (index, key) in keys.iter().enumerate() {
+            assert_eq!(Single7KeysRightScratchLane::from(key).index(), index);
+        }
+    }
+
+    #[test]
+    fn judge_window_includes_both_boundaries_and_excludes_outside() {
+        let hit_at = Duration::from_secs(1);
+        for offset_ms in [-101i64, -100, 0, 100, 101] {
+            let mut keys: [Vec<GameObject>; 7] = std::array::from_fn(|_| Vec::new());
+            keys[0].push(GameObject::Note(Note::new(hit_at)));
+            let mut mode = Single7KeysRightScratch::new(keys, Vec::new());
+            let pressed_at = Duration::from_millis((1000 + offset_ms) as u64);
+
+            let result = mode.judge_note(Single7KeysRightScratchLane::Key1, pressed_at);
+            assert_eq!(
+                result,
+                (offset_ms.abs() <= 100).then_some(Note::new(hit_at))
+            );
+            assert_eq!(mode.keys()[0].is_empty(), result.is_some());
+        }
+    }
+
+    #[test]
+    fn judges_nearest_note_once_and_breaks_ties_by_earlier_time() {
+        let mut keys: [Vec<GameObject>; 7] = std::array::from_fn(|_| Vec::new());
+        for millis in [1050, 980, 1020] {
+            keys[0].push(GameObject::Note(Note::new(Duration::from_millis(millis))));
+        }
+        keys[1].push(GameObject::Note(Note::new(Duration::from_secs(1))));
+        let mut mode = Single7KeysRightScratch::new(keys, Vec::new());
+        let pressed_at = Duration::from_secs(1);
+
+        for millis in [980, 1020, 1050] {
+            assert_eq!(
+                mode.judge_note(Single7KeysRightScratchLane::Key1, pressed_at),
+                Some(Note::new(Duration::from_millis(millis)))
+            );
+        }
+        assert_eq!(
+            mode.judge_note(Single7KeysRightScratchLane::Key1, pressed_at),
+            None
+        );
+        assert_eq!(mode.keys()[1].len(), 1);
+    }
+
+    #[test]
+    fn receive_event_emits_judgement_and_preserves_input_events() {
+        let note = Note::new(Duration::ZERO);
+        let mut core = PlayCore::new(GameplayContent::new(Single7KeysRightScratch::new(
+            std::array::from_fn(|_| Vec::new()),
+            vec![GameObject::Note(note)],
+        )));
+
+        core.receive_event(PlayEvent::KeyPressed(KeyPressed::RightScratch));
+        match core.pop_event() {
+            Some(GamePlayEvent::NoteJudged {
+                lane,
+                note: judged_note,
+                pressed_at,
+            }) => {
+                assert_eq!(lane, Single7KeysRightScratchLane::RightScratch);
+                assert_eq!(judged_note, note);
+                assert!(pressed_at <= super::JUDGE_WINDOW);
+            }
+            _ => panic!("expected note judgement"),
+        }
+        assert!(matches!(
+            core.pop_event(),
+            Some(GamePlayEvent::KeyPressed(KeyPressed::RightScratch))
+        ));
+        assert!(
+            core.gameplay_content()
+                .single7keys_right_scratch()
+                .right_scratch()
+                .is_empty()
+        );
+
+        core.receive_event(PlayEvent::KeyPressed(KeyPressed::RightScratch));
+        core.receive_event(PlayEvent::KeyReleased(KeyReleased::RightScratch));
+        assert!(matches!(
+            core.pop_event(),
+            Some(GamePlayEvent::KeyReleased(KeyReleased::RightScratch))
+        ));
+        assert!(matches!(
+            core.pop_event(),
+            Some(GamePlayEvent::KeyPressed(KeyPressed::RightScratch))
+        ));
+        assert!(core.pop_event().is_none());
     }
 }
 
@@ -229,6 +388,11 @@ pub enum GamePlayEvent {
     None,
     KeyPressed(KeyPressed),
     KeyReleased(KeyReleased),
+    NoteJudged {
+        lane: Single7KeysRightScratchLane,
+        note: Note,
+        pressed_at: Duration,
+    },
 }
 
 #[derive(Default)]
