@@ -4,7 +4,7 @@ use main_window::MainWindow;
 use play_core::AppState;
 use play_core::GameMode;
 use play_core::PerformanceCounter;
-use play_core::{KeyPressed, KeyReleased, PlayCore, PlayEvent};
+use play_core::{KeyPressed, KeyReleased, PlayEvent};
 use std::time::Duration;
 use std::time::Instant;
 use winit::{
@@ -31,9 +31,8 @@ impl App {
             main_window: None,
             debug_window: None,
             app_state: AppState {
-                screen_manager: GameMode,
+                screen_manager: GameMode::default(),
                 performance: PerformanceCounter::default(),
-                play_core: PlayCore::default(),
             },
             main_loop: LoopManager::new(Instant::now(), MAIN_LOOP_PERIOD),
         }
@@ -133,7 +132,11 @@ impl ApplicationHandler<PlayEvent> for App {
                 .debug_window
                 .iter_mut()
                 .for_each(|window| window.toggle_visibility()),
-            _ => self.app_state.play_core.receive_event(event),
+            _ => {
+                if let Some(play_core) = self.app_state.screen_manager.play_core_mut() {
+                    play_core.receive_event(event);
+                }
+            }
         }
     }
 

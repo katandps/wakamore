@@ -228,8 +228,8 @@ pub struct JudgeLine;
 #[cfg(test)]
 mod tests {
     use super::{
-        GameObject, GamePlayEvent, GameplayContent, KeyPressed, KeyReleased, Note, PlayCore,
-        PlayEvent, Single7KeysRightScratch, Single7KeysRightScratchLane,
+        GameMode, GameObject, GamePlayEvent, GameplayContent, KeyPressed, KeyReleased, Note,
+        PlayCore, PlayEvent, ResultScreen, Single7KeysRightScratch, Single7KeysRightScratchLane,
     };
     use std::time::Duration;
 
@@ -350,6 +350,17 @@ mod tests {
         ));
         assert!(core.pop_event().is_none());
     }
+
+    #[test]
+    fn game_mode_exposes_only_the_active_screen() {
+        let mut game_mode = GameMode::default();
+        assert_eq!(game_mode.current_screen_name(), "PlayScreen");
+        assert!(game_mode.play_core_mut().is_some());
+
+        game_mode = GameMode::Result(ResultScreen);
+        assert_eq!(game_mode.current_screen_name(), "ResultScreen");
+        assert!(game_mode.play_core_mut().is_none());
+    }
 }
 
 #[derive(Debug)]
@@ -411,13 +422,64 @@ impl GamePlayEvents {
 pub struct AppState {
     pub screen_manager: GameMode,
     pub performance: PerformanceCounter,
-    pub play_core: PlayCore,
 }
 
-pub struct GameMode;
+pub enum GameMode {
+    Title(TitleScreen),
+    UserSelect(UserSelectScreen),
+    PlayMenu(PlayMenuScreen),
+    ModeSelect(ModeSelectScreen),
+    PracticeSelect(PracticeSelectScreen),
+    SongSelect(SongSelectScreen),
+    Play(PlayCore),
+    Result(ResultScreen),
+}
 
 impl GameMode {
     pub fn current_screen_name(&self) -> &str {
-        "MainScreen"
+        match self {
+            Self::Title(_) => "TitleScreen",
+            Self::UserSelect(_) => "UserSelectScreen",
+            Self::PlayMenu(_) => "PlayMenuScreen",
+            Self::ModeSelect(_) => "ModeSelectScreen",
+            Self::PracticeSelect(_) => "PracticeSelectScreen",
+            Self::SongSelect(_) => "SongSelectScreen",
+            Self::Play(_) => "PlayScreen",
+            Self::Result(_) => "ResultScreen",
+        }
+    }
+
+    pub fn play_core_mut(&mut self) -> Option<&mut PlayCore> {
+        match self {
+            Self::Play(play_core) => Some(play_core),
+            _ => None,
+        }
     }
 }
+
+impl Default for GameMode {
+    fn default() -> Self {
+        Self::Play(PlayCore::default())
+    }
+}
+
+#[derive(Default)]
+pub struct TitleScreen;
+
+#[derive(Default)]
+pub struct UserSelectScreen;
+
+#[derive(Default)]
+pub struct PlayMenuScreen;
+
+#[derive(Default)]
+pub struct ModeSelectScreen;
+
+#[derive(Default)]
+pub struct PracticeSelectScreen;
+
+#[derive(Default)]
+pub struct SongSelectScreen;
+
+#[derive(Default)]
+pub struct ResultScreen;

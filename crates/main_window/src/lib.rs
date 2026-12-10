@@ -55,7 +55,7 @@ impl MainWindow {
     fn handle_redraw_requested(&mut self, app_state: &mut AppState) {
         let now = Instant::now();
         if self.render_loop.next_loop_is_came(now) {
-            let options = self.skin.draw_options(&mut app_state.play_core);
+            let options = self.skin.draw_options(&mut app_state.screen_manager);
             let rendered = if let Some(mut frame) = self.renderer.begin_frame() {
                 for option in &options {
                     match option {
