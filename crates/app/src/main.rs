@@ -3,6 +3,7 @@ use loop_manager::LoopManager;
 use main_window::MainWindow;
 use play_core::AppState;
 use play_core::GameMode;
+use play_core::MenuInput;
 use play_core::PerformanceCounter;
 use play_core::{KeyPressed, KeyReleased, PlayEvent};
 use std::time::Duration;
@@ -87,6 +88,15 @@ impl ApplicationHandler<PlayEvent> for App {
             && !event.repeat
         {
             if event.state == ElementState::Pressed {
+                if self
+                    .main_window
+                    .as_ref()
+                    .is_some_and(|window| window.window.id() == window_id)
+                    && let Some(input) = menu_input(event.physical_key)
+                {
+                    self.app_state.screen_manager.receive_menu_input(input);
+                    return;
+                }
                 let key_event = match event.physical_key {
                     PhysicalKey::Code(KeyCode::F12) => PlayEvent::None,
                     PhysicalKey::Code(KeyCode::KeyS) => PlayEvent::KeyPressed(KeyPressed::Key1),
@@ -154,6 +164,42 @@ impl ApplicationHandler<PlayEvent> for App {
             .for_each(|window| window.about_to_wait(now));
 
         event_loop.set_control_flow(ControlFlow::WaitUntil(self.main_loop.next_loop_at));
+    }
+}
+
+fn menu_input(key: PhysicalKey) -> Option<MenuInput> {
+    match key {
+        PhysicalKey::Code(KeyCode::ArrowUp) => Some(MenuInput::Up),
+        PhysicalKey::Code(KeyCode::ArrowDown) => Some(MenuInput::Down),
+        PhysicalKey::Code(KeyCode::ArrowRight) => Some(MenuInput::Confirm),
+        PhysicalKey::Code(KeyCode::Escape) => Some(MenuInput::Back),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arrow_keys_map_to_menu_actions() {
+        assert_eq!(
+            menu_input(PhysicalKey::Code(KeyCode::ArrowUp)),
+            Some(MenuInput::Up)
+        );
+        assert_eq!(
+            menu_input(PhysicalKey::Code(KeyCode::ArrowDown)),
+            Some(MenuInput::Down)
+        );
+        assert_eq!(
+            menu_input(PhysicalKey::Code(KeyCode::ArrowRight)),
+            Some(MenuInput::Confirm)
+        );
+        assert_eq!(
+            menu_input(PhysicalKey::Code(KeyCode::Escape)),
+            Some(MenuInput::Back)
+        );
+        assert_eq!(menu_input(PhysicalKey::Code(KeyCode::ArrowLeft)), None);
     }
 }
 

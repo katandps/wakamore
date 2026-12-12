@@ -228,8 +228,9 @@ pub struct JudgeLine;
 #[cfg(test)]
 mod tests {
     use super::{
-        GameMode, GameObject, GamePlayEvent, GameplayContent, KeyPressed, KeyReleased, Note,
-        PlayCore, PlayEvent, ResultScreen, Single7KeysRightScratch, Single7KeysRightScratchLane,
+        GameMode, GameObject, GamePlayEvent, GameplayContent, KeyPressed, KeyReleased, MenuInput,
+        Note, PlayCore, PlayEvent, ResultScreen, Single7KeysRightScratch,
+        Single7KeysRightScratchLane, TitleSelection,
     };
     use std::time::Duration;
 
@@ -354,12 +355,52 @@ mod tests {
     #[test]
     fn game_mode_exposes_only_the_active_screen() {
         let mut game_mode = GameMode::default();
-        assert_eq!(game_mode.current_screen_name(), "PlayScreen");
-        assert!(game_mode.play_core_mut().is_some());
+        assert_eq!(game_mode.current_screen_name(), "TitleScreen");
+        assert!(game_mode.play_core_mut().is_none());
 
         game_mode = GameMode::Result(ResultScreen);
         assert_eq!(game_mode.current_screen_name(), "ResultScreen");
         assert!(game_mode.play_core_mut().is_none());
+    }
+
+    #[test]
+    fn title_navigation_selects_and_starts_a_fresh_demo() {
+        let mut mode = GameMode::default();
+        mode.receive_menu_input(MenuInput::Up);
+        assert!(
+            matches!(&mode, GameMode::Title(screen) if screen.selected() == TitleSelection::PlayDemo)
+        );
+        mode.receive_menu_input(MenuInput::Down);
+        mode.receive_menu_input(MenuInput::Down);
+        assert!(
+            matches!(&mode, GameMode::Title(screen) if screen.selected() == TitleSelection::Menu)
+        );
+        mode.receive_menu_input(MenuInput::Up);
+        mode.receive_menu_input(MenuInput::Confirm);
+        assert!(matches!(&mode, GameMode::Play(_)));
+        assert_eq!(
+            mode.play_core_mut()
+                .unwrap()
+                .gameplay_content()
+                .single7keys_right_scratch()
+                .objects()
+                .count(),
+            5
+        );
+    }
+
+    #[test]
+    fn menu_selection_opens_play_menu_and_can_return_to_title() {
+        let mut mode = GameMode::default();
+        mode.receive_menu_input(MenuInput::Down);
+        mode.receive_menu_input(MenuInput::Confirm);
+        assert!(matches!(&mode, GameMode::PlayMenu(_)));
+        mode.receive_menu_input(MenuInput::Confirm);
+        assert!(matches!(&mode, GameMode::PlayMenu(_)));
+        mode.receive_menu_input(MenuInput::Back);
+        assert!(
+            matches!(&mode, GameMode::Title(screen) if screen.selected() == TitleSelection::PlayDemo)
+        );
     }
 }
 
@@ -404,6 +445,7 @@ pub enum GamePlayEvent {
         note: Note,
         pressed_at: Duration,
     },
+    Back,
 }
 
 #[derive(Default)]
@@ -435,6 +477,14 @@ pub enum GameMode {
     Result(ResultScreen),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuInput {
+    Up,
+    Down,
+    Confirm,
+    Back,
+}
+
 impl GameMode {
     pub fn current_screen_name(&self) -> &str {
         match self {
@@ -455,16 +505,51 @@ impl GameMode {
             _ => None,
         }
     }
+
+    pub fn receive_menu_input(&mut self, input: MenuInput) {
+        match self {
+            Self::Title(screen) => match input {
+                MenuInput::Up => screen.selected = TitleSelection::PlayDemo,
+                MenuInput::Down => screen.selected = TitleSelection::Menu,
+                MenuInput::Confirm => {
+                    *self = match screen.selected {
+                        TitleSelection::PlayDemo => Self::Play(PlayCore::default()),
+                        TitleSelection::Menu => Self::PlayMenu(PlayMenuScreen),
+                    }
+                }
+                MenuInput::Back => {}
+            },
+            Self::PlayMenu(_) if input == MenuInput::Back => {
+                *self = Self::Title(TitleScreen::default());
+            }
+            _ => {}
+        }
+    }
 }
 
 impl Default for GameMode {
     fn default() -> Self {
-        Self::Play(PlayCore::default())
+        Self::Title(TitleScreen::default())
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TitleSelection {
+    #[default]
+    PlayDemo,
+    Menu,
+}
+
 #[derive(Default)]
-pub struct TitleScreen;
+pub struct TitleScreen {
+    selected: TitleSelection,
+}
+
+impl TitleScreen {
+    pub fn selected(&self) -> TitleSelection {
+        self.selected
+    }
+}
 
 #[derive(Default)]
 pub struct UserSelectScreen;

@@ -1,5 +1,6 @@
 use play_core::{
-    GameMode, GameObject, GamePlayEvent, JudgeLine, KeyPressed, KeyReleased, PlayCore,
+    GameMode, GameObject, GamePlayEvent, JudgeLine, KeyPressed, KeyReleased, PlayCore, TitleScreen,
+    TitleSelection,
 };
 use std::time::Duration;
 
@@ -111,7 +112,9 @@ impl PlaySkin {
 
     pub fn draw_options(&mut self, screen: &mut GameMode) -> Vec<DrawOption> {
         match screen {
-            GameMode::Play(core) => return self.draw_options_play(core),
+            GameMode::Title(title) => draw_title(title),
+            GameMode::PlayMenu(_) => draw_play_menu(),
+            GameMode::Play(core) => self.draw_options_play(core),
             _ => Vec::new(),
         }
     }
@@ -136,7 +139,7 @@ impl PlaySkin {
                 } => {
                     self.judged_at[lane.index()] = Some(pressed_at);
                 }
-                GamePlayEvent::None => {}
+                _ => {}
             }
         }
 
@@ -229,6 +232,83 @@ impl PlaySkin {
     }
 }
 
+fn draw_title(title: &TitleScreen) -> Vec<DrawOption> {
+    let mut options = Vec::new();
+    draw_text(&mut options, "WAKAMORE", -0.38, 0.68, 0.016, 0.035);
+    for (selection, label, y) in [
+        (TitleSelection::PlayDemo, "PLAY DEMO", 0.22),
+        (TitleSelection::Menu, "MENU", -0.10),
+    ] {
+        let color = if title.selected() == selection {
+            [0.20, 0.43, 0.58, 1.0]
+        } else {
+            [0.12, 0.14, 0.20, 1.0]
+        };
+        options.push(DrawOption::Rectangle {
+            destination: Rect::new(-0.56, y + 0.07, 1.12, 0.25),
+            color,
+        });
+        draw_text(&mut options, label, -0.38, y, 0.014, 0.022);
+    }
+    draw_text(&mut options, "UP DOWN RIGHT", -0.43, -0.55, 0.011, 0.018);
+    options
+}
+
+fn draw_play_menu() -> Vec<DrawOption> {
+    let mut options = Vec::new();
+    draw_text(&mut options, "MENU", -0.18, 0.45, 0.016, 0.035);
+    draw_text(&mut options, "COMING SOON", -0.40, 0.05, 0.012, 0.024);
+    draw_text(&mut options, "ESC BACK", -0.25, -0.50, 0.011, 0.018);
+    options
+}
+
+fn draw_text(options: &mut Vec<DrawOption>, text: &str, x: f32, y: f32, width: f32, height: f32) {
+    for (column, character) in text.chars().enumerate() {
+        for (row, bits) in glyph(character).into_iter().enumerate() {
+            for pixel in 0..5 {
+                if bits & (1 << (4 - pixel)) != 0 {
+                    options.push(DrawOption::Rectangle {
+                        destination: Rect::new(
+                            x + (column * 6 + pixel) as f32 * width,
+                            y - row as f32 * height,
+                            width,
+                            height,
+                        ),
+                        color: [0.95, 0.97, 1.0, 1.0],
+                    });
+                }
+            }
+        }
+    }
+}
+
+fn glyph(character: char) -> [u8; 7] {
+    match character {
+        'A' => [14, 17, 17, 31, 17, 17, 17],
+        'B' => [30, 17, 17, 30, 17, 17, 30],
+        'C' => [14, 17, 16, 16, 16, 17, 14],
+        'D' => [30, 17, 17, 17, 17, 17, 30],
+        'E' => [31, 16, 16, 30, 16, 16, 31],
+        'G' => [14, 17, 16, 23, 17, 17, 15],
+        'H' => [17, 17, 17, 31, 17, 17, 17],
+        'I' => [14, 4, 4, 4, 4, 4, 14],
+        'K' => [17, 18, 20, 24, 20, 18, 17],
+        'L' => [16, 16, 16, 16, 16, 16, 31],
+        'M' => [17, 27, 21, 21, 17, 17, 17],
+        'N' => [17, 25, 21, 19, 17, 17, 17],
+        'O' => [14, 17, 17, 17, 17, 17, 14],
+        'P' => [30, 17, 17, 30, 16, 16, 16],
+        'R' => [30, 17, 17, 30, 20, 18, 17],
+        'S' => [15, 16, 16, 14, 1, 1, 30],
+        'T' => [31, 4, 4, 4, 4, 4, 4],
+        'U' => [17, 17, 17, 17, 17, 17, 14],
+        'W' => [17, 17, 17, 21, 21, 21, 10],
+        'Y' => [17, 17, 10, 4, 4, 4, 4],
+        ' ' => [0; 7],
+        _ => panic!("unsupported menu character: {character}"),
+    }
+}
+
 fn draw_judgement(lane: usize, pressed_at: Duration, elapsed: Duration) -> Option<DrawOption> {
     let age = elapsed.checked_sub(pressed_at)?;
     if age >= JUDGEMENT_DISPLAY_TIME {
@@ -258,8 +338,8 @@ mod tests {
         draw_judge_line, draw_judgement,
     };
     use play_core::{
-        GameMode, GameObject, GameplayContent, JudgeLine, KeyPressed, KeyReleased, Note, PlayCore,
-        PlayEvent, ResultScreen, Single7KeysRightScratch,
+        GameMode, GameObject, GameplayContent, JudgeLine, KeyPressed, KeyReleased, MenuInput, Note,
+        PlayCore, PlayEvent, ResultScreen, Single7KeysRightScratch,
     };
     use std::time::Duration;
 
@@ -437,6 +517,34 @@ mod tests {
     fn draw_options_are_empty_for_non_play_screens() {
         let mut screen = GameMode::Result(ResultScreen);
         assert!(PlaySkin::new().draw_options(&mut screen).is_empty());
+    }
+
+    #[test]
+    fn title_draws_both_choices_and_highlights_the_selection() {
+        let mut screen = GameMode::default();
+        let mut skin = PlaySkin::new();
+        let first = skin.draw_options(&mut screen);
+        screen.receive_menu_input(MenuInput::Down);
+        let second = skin.draw_options(&mut screen);
+        let highlighted = |options: &[DrawOption]| {
+            options
+                .iter()
+                .filter_map(|option| match option {
+                    DrawOption::Rectangle { destination, color }
+                        if *color == [0.20, 0.43, 0.58, 1.0] =>
+                    {
+                        Some(destination.y)
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(highlighted(&first).len(), 1);
+        assert_eq!(highlighted(&second).len(), 1);
+        assert!(highlighted(&first)[0] > highlighted(&second)[0]);
+        assert!(first.len() > 2);
+        screen.receive_menu_input(MenuInput::Confirm);
+        assert!(!skin.draw_options(&mut screen).is_empty());
     }
 
     #[test]
