@@ -38,6 +38,7 @@ cargo run -p app
 ```
 
 タイトル画面では上下キーで `PLAY DEMO` または `MENU` を選び、右キーで決定します。`PLAY DEMO` はデモを開始し、`MENU` は開発中のプレイメニューを表示します。プレイメニューでは Esc キーでタイトル画面に戻れます。
+タイトル画面のカーソル移動時には仮の効果音を再生します。音声出力を初期化できない場合はエラーをログに出力し、無音で動作します。
 
 F12 でデバッグウィンドウを表示・非表示にできます。デバッグウィンドウを閉じた場合もゲームは終了せず、F12 で再表示できます。
 
@@ -47,7 +48,8 @@ F12 でデバッグウィンドウを表示・非表示にできます。デバ�
 処理は次のクレートとファイルに分けています。
 
 - `crates/app/src/main.rs` はウィンドウの生成、イベントの振り分け、更新・描画タイマーを管理します。
+- `crates/audio_player` は `play_core::SoundPlayer` を実装します。`reserve(path)` で音声を読み込んで保持し、`SoundId`で再生・破棄できます。
 - `crates/main_window/src/lib.rs` はゲームウィンドウとイベントを管理し、`crates/main_window/src/renderer.rs` は wgpu による描画を行います。
-- `crates/play_core` はゲームプレイ内容を定義し、`Single7KeysRightScratch` が7鍵盤＋右スクラッチと各レーン内のオブジェクトを保持します。
+- `crates/play_core` はゲームプレイ内容と `SoundPlayer` インターフェースを定義します。具象の音声再生crateには依存せず、`PlayCore::set_sound_player` で再生実装を注入できます。
 - `crates/play_skin/src/lib.rs` は `play_core` の内容を画面レイアウトと描画指示に変換します。
 - `crates/debug_window` はデバッグウィンドウの表示とパフォーマンス情報を管理します。

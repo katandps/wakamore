@@ -1,7 +1,13 @@
-use std::time::{Duration, Instant};
+use std::{
+    io,
+    path::Path,
+    time::{Duration, Instant},
+};
 
 pub mod performance;
+pub mod sound;
 pub use crate::performance::PerformanceCounter;
+pub use crate::sound::{SoundId, SoundPlayer, SoundPlayerError};
 
 const JUDGE_WINDOW: Duration = Duration::from_millis(100);
 
@@ -9,6 +15,7 @@ const JUDGE_WINDOW: Duration = Duration::from_millis(100);
 pub struct PlayCore {
     gameplay_content: GameplayContent,
     events: GamePlayEvents,
+    sound_player: Option<Box<dyn SoundPlayer>>,
 }
 
 impl PlayCore {
@@ -16,7 +23,34 @@ impl PlayCore {
         Self {
             gameplay_content,
             events: GamePlayEvents(Vec::new()),
+            sound_player: None,
         }
+    }
+
+    pub fn set_sound_player(&mut self, sound_player: impl SoundPlayer + 'static) {
+        self.sound_player = Some(Box::new(sound_player));
+    }
+
+    pub fn reserve_sound(&mut self, path: impl AsRef<Path>) -> Result<SoundId, SoundPlayerError> {
+        self.sound_player_mut()?.reserve(path.as_ref())
+    }
+
+    pub fn play_sound(&mut self, sound_id: SoundId) -> Result<(), SoundPlayerError> {
+        self.sound_player_mut()?.play(sound_id)
+    }
+
+    pub fn dispose_sound(&mut self, sound_id: SoundId) -> Result<(), SoundPlayerError> {
+        self.sound_player_mut()?.dispose(sound_id)
+    }
+
+    fn sound_player_mut(&mut self) -> Result<&mut (dyn SoundPlayer + '_), SoundPlayerError> {
+        let sound_player = self.sound_player.as_mut().ok_or_else(|| {
+            Box::new(io::Error::new(
+                io::ErrorKind::NotConnected,
+                "sound player is not configured",
+            )) as SoundPlayerError
+        })?;
+        Ok(sound_player.as_mut())
     }
 
     pub fn receive_event(&mut self, event: PlayEvent) {
@@ -230,9 +264,75 @@ mod tests {
     use super::{
         GameMode, GameObject, GamePlayEvent, GameplayContent, KeyPressed, KeyReleased, MenuInput,
         Note, PlayCore, PlayEvent, ResultScreen, Single7KeysRightScratch,
-        Single7KeysRightScratchLane, TitleSelection,
+        Single7KeysRightScratchLane, SoundId, SoundPlayer, SoundPlayerError, TitleSelection,
     };
-    use std::time::Duration;
+    use std::{
+        path::PathBuf,
+        sync::{Arc, Mutex},
+        time::Duration,
+    };
+
+    #[derive(Debug, PartialEq, Eq)]
+    enum SoundPlayerCall {
+        Reserve(PathBuf),
+        Play(SoundId),
+        Dispose(SoundId),
+    }
+
+    struct RecordingSoundPlayer(Arc<Mutex<Vec<SoundPlayerCall>>>);
+
+    impl SoundPlayer for RecordingSoundPlayer {
+        fn reserve(&mut self, path: &std::path::Path) -> Result<SoundId, SoundPlayerError> {
+            self.0
+                .lock()
+                .unwrap()
+                .push(SoundPlayerCall::Reserve(path.to_path_buf()));
+            Ok(SoundId::new(1))
+        }
+
+        fn play(&mut self, sound_id: SoundId) -> Result<(), SoundPlayerError> {
+            self.0.lock().unwrap().push(SoundPlayerCall::Play(sound_id));
+            Ok(())
+        }
+
+        fn dispose(&mut self, sound_id: SoundId) -> Result<(), SoundPlayerError> {
+            self.0
+                .lock()
+                .unwrap()
+                .push(SoundPlayerCall::Dispose(sound_id));
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn delegates_sound_lifecycle_to_the_injected_player() {
+        let sound_calls = Arc::new(Mutex::new(Vec::new()));
+        let mut core = PlayCore::default();
+        core.set_sound_player(RecordingSoundPlayer(Arc::clone(&sound_calls)));
+        let path = PathBuf::from("sample.wav");
+
+        let sound_id = core.reserve_sound(&path).unwrap();
+        core.play_sound(sound_id).unwrap();
+        core.dispose_sound(sound_id).unwrap();
+
+        assert_eq!(
+            *sound_calls.lock().unwrap(),
+            vec![
+                SoundPlayerCall::Reserve(path),
+                SoundPlayerCall::Play(sound_id),
+                SoundPlayerCall::Dispose(sound_id),
+            ]
+        );
+    }
+
+    #[test]
+    fn reports_when_sound_player_is_not_configured() {
+        let error = PlayCore::default().play_sound(SoundId::new(0)).unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<std::io::Error>().unwrap().kind(),
+            std::io::ErrorKind::NotConnected
+        );
+    }
 
     #[test]
     fn gameplay_objects_are_owned_by_the_mode_lanes() {
@@ -506,11 +606,20 @@ impl GameMode {
         }
     }
 
-    pub fn receive_menu_input(&mut self, input: MenuInput) {
+    /// Returns whether the menu cursor moved.
+    pub fn receive_menu_input(&mut self, input: MenuInput) -> bool {
         match self {
             Self::Title(screen) => match input {
-                MenuInput::Up => screen.selected = TitleSelection::PlayDemo,
-                MenuInput::Down => screen.selected = TitleSelection::Menu,
+                MenuInput::Up | MenuInput::Down => {
+                    let selection = if input == MenuInput::Up {
+                        TitleSelection::PlayDemo
+                    } else {
+                        TitleSelection::Menu
+                    };
+                    let moved = screen.selected != selection;
+                    screen.selected = selection;
+                    return moved;
+                }
                 MenuInput::Confirm => {
                     *self = match screen.selected {
                         TitleSelection::PlayDemo => Self::Play(PlayCore::default()),
@@ -524,6 +633,7 @@ impl GameMode {
             }
             _ => {}
         }
+        false
     }
 }
 

@@ -1,3 +1,4 @@
+use audio_player::AudioPlayer;
 use debug_window::DebugWindow;
 use loop_manager::LoopManager;
 use main_window::MainWindow;
@@ -6,6 +7,7 @@ use play_core::GameMode;
 use play_core::MenuInput;
 use play_core::PerformanceCounter;
 use play_core::{KeyPressed, KeyReleased, PlayEvent};
+use play_core::{SoundId, SoundPlayer, SoundPlayerError};
 use std::time::Duration;
 use std::time::Instant;
 use winit::{
@@ -24,10 +26,33 @@ pub struct App {
     debug_window: Option<DebugWindow>,
     app_state: AppState,
     main_loop: LoopManager,
+    menu_sound: Option<MenuSound>,
+}
+
+struct MenuSound {
+    player: Box<dyn SoundPlayer>,
+    cursor_move: SoundId,
+}
+
+impl MenuSound {
+    fn new(mut player: impl SoundPlayer + 'static) -> Result<Self, SoundPlayerError> {
+        let cursor_move = player.reserve(std::path::Path::new("resources/cursor_move.wav"))?;
+        Ok(Self {
+            player: Box::new(player),
+            cursor_move,
+        })
+    }
 }
 
 impl App {
     fn new() -> Self {
+        let menu_sound = match AudioPlayer::new().and_then(MenuSound::new) {
+            Ok(sound) => Some(sound),
+            Err(error) => {
+                log::error!("メニュー効果音の初期化に失敗しました: {error}");
+                None
+            }
+        };
         Self {
             main_window: None,
             debug_window: None,
@@ -36,6 +61,7 @@ impl App {
                 performance: PerformanceCounter::default(),
             },
             main_loop: LoopManager::new(Instant::now(), MAIN_LOOP_PERIOD),
+            menu_sound,
         }
     }
 
@@ -94,7 +120,11 @@ impl ApplicationHandler<PlayEvent> for App {
                     .is_some_and(|window| window.window.id() == window_id)
                     && let Some(input) = menu_input(event.physical_key)
                 {
-                    self.app_state.screen_manager.receive_menu_input(input);
+                    handle_menu_input(
+                        &mut self.app_state.screen_manager,
+                        self.menu_sound.as_mut(),
+                        input,
+                    );
                     return;
                 }
                 let key_event = match event.physical_key {
@@ -167,6 +197,15 @@ impl ApplicationHandler<PlayEvent> for App {
     }
 }
 
+fn handle_menu_input(screen: &mut GameMode, menu_sound: Option<&mut MenuSound>, input: MenuInput) {
+    if screen.receive_menu_input(input)
+        && let Some(sound) = menu_sound
+        && let Err(error) = sound.player.play(sound.cursor_move)
+    {
+        log::error!("メニュー効果音の再生に失敗しました: {error}");
+    }
+}
+
 fn menu_input(key: PhysicalKey) -> Option<MenuInput> {
     match key {
         PhysicalKey::Code(KeyCode::ArrowUp) => Some(MenuInput::Up),
@@ -180,6 +219,48 @@ fn menu_input(key: PhysicalKey) -> Option<MenuInput> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{cell::RefCell, path::Path, rc::Rc};
+
+    struct RecordingPlayer(Rc<RefCell<Vec<SoundId>>>);
+
+    impl SoundPlayer for RecordingPlayer {
+        fn reserve(&mut self, path: &Path) -> Result<SoundId, SoundPlayerError> {
+            assert_eq!(path, Path::new("resources/cursor_move.wav"));
+            Ok(SoundId::new(1))
+        }
+
+        fn play(&mut self, id: SoundId) -> Result<(), SoundPlayerError> {
+            self.0.borrow_mut().push(id);
+            Ok(())
+        }
+
+        fn dispose(&mut self, _id: SoundId) -> Result<(), SoundPlayerError> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn cursor_sound_plays_only_when_selection_changes() {
+        let calls = Rc::new(RefCell::new(Vec::new()));
+        let mut sound = MenuSound::new(RecordingPlayer(Rc::clone(&calls))).unwrap();
+        let mut screen = GameMode::default();
+
+        for input in [
+            MenuInput::Up,
+            MenuInput::Down,
+            MenuInput::Down,
+            MenuInput::Up,
+            MenuInput::Down,
+            MenuInput::Confirm,
+            MenuInput::Up,
+            MenuInput::Back,
+        ] {
+            handle_menu_input(&mut screen, Some(&mut sound), input);
+        }
+
+        assert_eq!(*calls.borrow(), vec![SoundId::new(1); 3]);
+        assert!(matches!(screen, GameMode::Title(_)));
+    }
 
     #[test]
     fn arrow_keys_map_to_menu_actions() {

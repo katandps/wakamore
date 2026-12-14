@@ -11,6 +11,7 @@ env_logger = "0.11.11"
 pollster = "1.0.1"
 
 loop_manager = { path = "../loop_manager" }
+audio_player = { path = "../audio_player" }
 play_core = { path = "../play_core" }
 debug_window = { path = "../debug_window" }
 main_window = { path = "../main_window" }
