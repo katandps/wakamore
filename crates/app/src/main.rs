@@ -258,7 +258,7 @@ mod tests {
             handle_menu_input(&mut screen, Some(&mut sound), input);
         }
 
-        assert_eq!(*calls.borrow(), vec![SoundId::new(1); 3]);
+        assert_eq!(*calls.borrow(), vec![SoundId::new(1); 5]);
         assert!(matches!(screen, GameMode::Title(_)));
     }
 

@@ -4,10 +4,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod menu;
 pub mod performance;
 pub mod sound;
 pub use crate::performance::PerformanceCounter;
 pub use crate::sound::{SoundId, SoundPlayer, SoundPlayerError};
+pub use menu::{Menu, MenuInput, PlayMenuScreen, TitleScreen, TitleSelection};
 
 const JUDGE_WINDOW: Duration = Duration::from_millis(100);
 
@@ -468,9 +470,12 @@ mod tests {
         let mut mode = GameMode::default();
         mode.receive_menu_input(MenuInput::Up);
         assert!(
-            matches!(&mode, GameMode::Title(screen) if screen.selected() == TitleSelection::PlayDemo)
+            matches!(&mode, GameMode::Title(screen) if screen.selected() == TitleSelection::Menu)
         );
         mode.receive_menu_input(MenuInput::Down);
+        assert!(
+            matches!(&mode, GameMode::Title(screen) if screen.selected() == TitleSelection::PlayDemo)
+        );
         mode.receive_menu_input(MenuInput::Down);
         assert!(
             matches!(&mode, GameMode::Title(screen) if screen.selected() == TitleSelection::Menu)
@@ -577,14 +582,6 @@ pub enum GameMode {
     Result(ResultScreen),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MenuInput {
-    Up,
-    Down,
-    Confirm,
-    Back,
-}
-
 impl GameMode {
     pub fn current_screen_name(&self) -> &str {
         match self {
@@ -605,36 +602,6 @@ impl GameMode {
             _ => None,
         }
     }
-
-    /// Returns whether the menu cursor moved.
-    pub fn receive_menu_input(&mut self, input: MenuInput) -> bool {
-        match self {
-            Self::Title(screen) => match input {
-                MenuInput::Up | MenuInput::Down => {
-                    let selection = if input == MenuInput::Up {
-                        TitleSelection::PlayDemo
-                    } else {
-                        TitleSelection::Menu
-                    };
-                    let moved = screen.selected != selection;
-                    screen.selected = selection;
-                    return moved;
-                }
-                MenuInput::Confirm => {
-                    *self = match screen.selected {
-                        TitleSelection::PlayDemo => Self::Play(PlayCore::default()),
-                        TitleSelection::Menu => Self::PlayMenu(PlayMenuScreen),
-                    }
-                }
-                MenuInput::Back => {}
-            },
-            Self::PlayMenu(_) if input == MenuInput::Back => {
-                *self = Self::Title(TitleScreen::default());
-            }
-            _ => {}
-        }
-        false
-    }
 }
 
 impl Default for GameMode {
@@ -643,29 +610,8 @@ impl Default for GameMode {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum TitleSelection {
-    #[default]
-    PlayDemo,
-    Menu,
-}
-
-#[derive(Default)]
-pub struct TitleScreen {
-    selected: TitleSelection,
-}
-
-impl TitleScreen {
-    pub fn selected(&self) -> TitleSelection {
-        self.selected
-    }
-}
-
 #[derive(Default)]
 pub struct UserSelectScreen;
-
-#[derive(Default)]
-pub struct PlayMenuScreen;
 
 #[derive(Default)]
 pub struct ModeSelectScreen;
