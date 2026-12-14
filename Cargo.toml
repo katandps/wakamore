@@ -9,10 +9,12 @@ members = [
     "crates/main_window",
     "crates/play_chart",
     "crates/play_core",
-    "crates/play_skin"
+    "crates/play_skin",
+    "crates/resource_manager"
 ]
 
 [workspace.dependencies]
 log = "0.4.34"
+tokio = "1"
 winit = "0.30.13"
 wgpu = { version = "30.0.1", default-features = false, features = ["gles", "metal", "wgsl"] }

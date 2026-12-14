@@ -53,3 +53,12 @@ F12 でデバッグウィンドウを表示・非表示にできます。デバ�
 - `crates/play_core` はゲームプレイ内容と `SoundPlayer` インターフェースを定義します。具象の音声再生crateには依存せず、`PlayCore::set_sound_player` で再生実装を注入できます。
 - `crates/play_skin/src/lib.rs` は `play_core` の内容を画面レイアウトと描画指示に変換します。
 - `crates/debug_window` はデバッグウィンドウの表示とパフォーマンス情報を管理します。
+- `crates/resource_manager` はSQLxとTokioを使い、BMS譜面のメタデータをSQLiteで管理します。
+
+## 楽曲データベース
+
+`resource_manager::ResourceManager::open` でSQLiteデータベースを開き、`scan_directory` で指定フォルダーのBMS、BME、BML、PMSを再帰的に登録・更新します。`songs` で登録済みの譜面一覧を取得できます。各メソッドはTokioランタイム上で呼び出してください。アプリ画面への組み込みはまだ行っていません。
+
+走査単位は正規化したルートフォルダーです。シンボリックリンクはたどらず、同じ譜面が異なるルートから走査された場合は別々に記録します。同じルートの再走査では、見つからなくなった譜面を削除します。譜面の読み込みエラーとパーサーの警告は `ScanReport` で返します。読み込みに失敗した譜面の既存レコードは保持し、フォルダーの列挙に失敗した場合は、その走査での削除をすべて中止します。現在のBMSパーサーはUTF-8のファイルのみ読み込めます。
+
+データベースのスキーマ初期化とバージョン管理は `crates/resource_manager/src/schema.rs` にまとめています。バージョンはSQLiteの `user_version` に保存し、未対応のバージョンはエラーとして扱います。

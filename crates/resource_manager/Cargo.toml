@@ -1,0 +1,15 @@
+[package]
+name = "resource_manager"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+bms_parser = { path = "../bms_parser" }
+play_chart = { path = "../play_chart" }
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite"] }
+thiserror = "2"
+tokio = { workspace = true, features = ["rt", "sync"] }
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
