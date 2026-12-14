@@ -48,12 +48,23 @@ F12 でデバッグウィンドウを表示・非表示にできます。デバ�
 処理は次のクレートとファイルに分けています。
 
 - `crates/app/src/main.rs` はウィンドウの生成、イベントの振り分け、更新・描画タイマーを管理します。
+- `crates/app_config` はTOML形式の設定ファイルを読み込みます。
 - `crates/audio_player` は `play_core::SoundPlayer` を実装します。`reserve(path)` で音声を読み込んで保持し、`SoundId`で再生・破棄できます。
 - `crates/main_window/src/lib.rs` はゲームウィンドウとイベントを管理し、`crates/main_window/src/renderer.rs` は wgpu による描画を行います。
 - `crates/play_core` はゲームプレイ内容と `SoundPlayer` インターフェースを定義します。具象の音声再生crateには依存せず、`PlayCore::set_sound_player` で再生実装を注入できます。
 - `crates/play_skin/src/lib.rs` は `play_core` の内容を画面レイアウトと描画指示に変換します。
 - `crates/debug_window` はデバッグウィンドウの表示とパフォーマンス情報を管理します。
 - `crates/resource_manager` はSQLxとTokioを使い、BMS譜面のメタデータをSQLiteで管理します。
+
+## 設定ファイル
+
+`app_config::Config::load` にファイルパスを指定して設定を読み込めます。
+
+```toml
+song_search_roots = ['songs', 'D:\BMS']
+```
+
+`song_search_roots` は楽曲検索ルートの配列です。相対パスは設定ファイルの場所ではなく、使用時のカレントフォルダーを基準とします。ファイルが存在しない場合は空の配列を返し、読み込みやTOMLのエラーは呼び出し元に返します。ファイルが存在する場合は `song_search_roots` が必須で、空文字列は指定できません。設定のアプリ画面・楽曲検索への組み込みはまだ行っていません。
 
 ## 楽曲データベース
 
