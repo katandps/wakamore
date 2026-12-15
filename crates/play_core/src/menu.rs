@@ -1,4 +1,5 @@
 use crate::{GameMode, PlayCore};
+use std::path::PathBuf;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuInput {
@@ -85,6 +86,54 @@ impl TitleScreen {
 #[derive(Default)]
 pub struct PlayMenuScreen;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConfigSelection {
+    AddFolder,
+    Folders,
+}
+
+pub struct ConfigScreen {
+    menu: Menu<ConfigSelection>,
+}
+
+impl Default for ConfigScreen {
+    fn default() -> Self {
+        Self {
+            menu: Menu::new([ConfigSelection::AddFolder, ConfigSelection::Folders]),
+        }
+    }
+}
+
+impl ConfigScreen {
+    pub fn selected(&self) -> ConfigSelection {
+        *self.menu.selected().expect("config menu must not be empty")
+    }
+}
+
+pub struct RootListScreen {
+    menu: Menu<PathBuf>,
+}
+
+impl RootListScreen {
+    pub fn new(roots: Vec<PathBuf>) -> Self {
+        Self {
+            menu: Menu::new(roots),
+        }
+    }
+
+    pub fn roots(&self) -> &[PathBuf] {
+        self.menu.items()
+    }
+
+    pub fn selected(&self) -> Option<&PathBuf> {
+        self.menu.selected()
+    }
+
+    pub fn selected_index(&self) -> Option<usize> {
+        self.menu.selected().map(|_| self.menu.selected_index)
+    }
+}
+
 impl GameMode {
     /// Returns whether the menu cursor moved.
     pub fn receive_menu_input(&mut self, input: MenuInput) -> bool {
@@ -104,6 +153,26 @@ impl GameMode {
                 *self = Self::Title(TitleScreen::default());
                 false
             }
+            Self::PlayMenu(_) if input == MenuInput::Confirm => {
+                *self = Self::Config(ConfigScreen::default());
+                false
+            }
+            Self::Config(screen) => match input {
+                MenuInput::Up | MenuInput::Down => screen.menu.receive_input(input),
+                MenuInput::Back => {
+                    *self = Self::PlayMenu(PlayMenuScreen);
+                    false
+                }
+                MenuInput::Confirm => false,
+            },
+            Self::RootList(screen) => match input {
+                MenuInput::Up | MenuInput::Down => screen.menu.receive_input(input),
+                MenuInput::Back => {
+                    *self = Self::Config(ConfigScreen::default());
+                    false
+                }
+                MenuInput::Confirm => false,
+            },
             _ => false,
         }
     }
@@ -111,7 +180,9 @@ impl GameMode {
 
 #[cfg(test)]
 mod tests {
-    use super::{Menu, MenuInput};
+    use super::{ConfigSelection, Menu, MenuInput, RootListScreen};
+    use crate::GameMode;
+    use std::path::PathBuf;
 
     #[test]
     fn selection_wraps_in_both_directions() {
@@ -133,5 +204,35 @@ mod tests {
         assert!(!menu.receive_input(MenuInput::Confirm));
         assert!(!menu.receive_input(MenuInput::Back));
         assert_eq!(menu.selected(), None);
+    }
+
+    #[test]
+    fn config_navigation_and_folder_selection_return_to_parent() {
+        let mut mode = GameMode::default();
+        mode.receive_menu_input(MenuInput::Down);
+        mode.receive_menu_input(MenuInput::Confirm);
+        mode.receive_menu_input(MenuInput::Confirm);
+        assert!(
+            matches!(&mode, GameMode::Config(screen) if screen.selected() == ConfigSelection::AddFolder)
+        );
+        mode.receive_menu_input(MenuInput::Down);
+        assert!(
+            matches!(&mode, GameMode::Config(screen) if screen.selected() == ConfigSelection::Folders)
+        );
+
+        mode = GameMode::RootList(RootListScreen::new(vec![
+            PathBuf::from("a"),
+            PathBuf::from("b"),
+        ]));
+        mode.receive_menu_input(MenuInput::Down);
+        assert!(
+            matches!(&mode, GameMode::RootList(screen) if screen.selected() == Some(&PathBuf::from("b")))
+        );
+        mode.receive_menu_input(MenuInput::Back);
+        assert!(matches!(&mode, GameMode::Config(_)));
+        mode.receive_menu_input(MenuInput::Back);
+        assert!(matches!(&mode, GameMode::PlayMenu(_)));
+        mode.receive_menu_input(MenuInput::Back);
+        assert!(matches!(&mode, GameMode::Title(_)));
     }
 }

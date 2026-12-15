@@ -44,6 +44,12 @@ impl MainWindow {
         event: &WindowEvent,
         app_state: &mut AppState,
     ) {
+        if matches!(
+            app_state.screen_manager,
+            play_core::GameMode::Config(_) | play_core::GameMode::RootList(_)
+        ) {
+            self.renderer.handle_window_event(self.window, event);
+        }
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => self.renderer.resize(*size),
@@ -92,7 +98,7 @@ impl MainWindow {
                         }
                     }
                 }
-                frame.end_frame()
+                frame.end_frame(&app_state.screen_manager, &app_state.resource_status)
             } else {
                 false
             };

@@ -1,7 +1,11 @@
+mod config_menu;
 pub mod configure;
 pub mod image;
 pub mod rectangle;
 
+use egui_wgpu::{Renderer as EguiRenderer, RendererOptions, ScreenDescriptor};
+use egui_winit::State as EguiState;
+use play_core::GameMode;
 use std::collections::HashMap;
 use wgpu::util::DeviceExt;
 use winit::window::Window;
@@ -149,6 +153,10 @@ pub struct GameRenderer {
     rectangle_pipeline: wgpu::RenderPipeline,
     texture_bind_group_layout: wgpu::BindGroupLayout,
     images: HashMap<String, ImageTexture>,
+    window: &'static Window,
+    egui_context: egui::Context,
+    egui_state: EguiState,
+    egui_renderer: EguiRenderer,
 }
 
 enum DrawCommand {
@@ -206,6 +214,17 @@ impl GameRenderer {
         let image_pipeline =
             configure::image_pipeline(&device, &shader, &config, &texture_bind_group_layout);
         let rectangle_pipeline = configure::rectangle_image_pipeline(&device, &shader, &config);
+        let egui_context = egui::Context::default();
+        config_menu::configure_system_font(&egui_context);
+        let egui_state = EguiState::new(
+            egui_context.clone(),
+            egui::ViewportId::ROOT,
+            window,
+            Some(window.scale_factor() as f32),
+            window.theme(),
+            None,
+        );
+        let egui_renderer = EguiRenderer::new(&device, config.format, RendererOptions::default());
         Self {
             surface,
             device,
@@ -215,7 +234,15 @@ impl GameRenderer {
             rectangle_pipeline,
             texture_bind_group_layout,
             images: HashMap::new(),
+            window,
+            egui_context,
+            egui_state,
+            egui_renderer,
         }
+    }
+
+    pub fn handle_window_event(&mut self, window: &Window, event: &winit::event::WindowEvent) {
+        let _ = self.egui_state.on_window_event(window, event);
     }
 
     pub fn resize(&mut self, size: winit::dpi::PhysicalSize<u32>) {
@@ -290,7 +317,7 @@ impl GameFrame<'_> {
             .push(DrawCommand::Rectangle(options.vertices(viewport_size)));
     }
 
-    pub fn end_frame(mut self) -> bool {
+    pub fn end_frame(mut self, screen: &GameMode, status: &str) -> bool {
         let mut image_vertices = Vec::new();
         let mut rectangle_vertices = Vec::new();
 
@@ -370,7 +397,72 @@ impl GameFrame<'_> {
                 }
             }
         }
-        self.renderer.queue.submit(Some(self.encoder.finish()));
+        let mut extra_commands = Vec::new();
+        if matches!(screen, GameMode::Config(_) | GameMode::RootList(_)) {
+            let raw_input = self
+                .renderer
+                .egui_state
+                .take_egui_input(self.renderer.window);
+            let mut output = self.renderer.egui_context.run_ui(raw_input, |ui| {
+                config_menu::draw(ui, screen, status);
+            });
+            self.renderer
+                .egui_state
+                .handle_platform_output(self.renderer.window, output.platform_output);
+            let jobs = self
+                .renderer
+                .egui_context
+                .tessellate(output.shapes, output.pixels_per_point);
+            let descriptor = ScreenDescriptor {
+                size_in_pixels: [self.renderer.config.width, self.renderer.config.height],
+                pixels_per_point: output.pixels_per_point,
+            };
+            for (id, deltas) in &output.textures_delta.set {
+                for delta in deltas {
+                    self.renderer.egui_renderer.update_texture(
+                        &self.renderer.device,
+                        &self.renderer.queue,
+                        *id,
+                        delta,
+                    );
+                }
+            }
+            extra_commands = self.renderer.egui_renderer.update_buffers(
+                &self.renderer.device,
+                &self.renderer.queue,
+                &mut self.encoder,
+                &jobs,
+                &descriptor,
+            );
+            {
+                let pass = self.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("config menu egui pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &self.view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    multiview_mask: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                });
+                self.renderer
+                    .egui_renderer
+                    .render(&mut pass.forget_lifetime(), &jobs, &descriptor);
+            }
+            for id in &output.textures_delta.free {
+                self.renderer.egui_renderer.free_texture(id);
+            }
+            output.textures_delta.clear();
+        }
+        self.renderer
+            .queue
+            .submit(std::iter::once(self.encoder.finish()).chain(extra_commands));
         self.renderer.queue.present(self.frame);
         true
     }

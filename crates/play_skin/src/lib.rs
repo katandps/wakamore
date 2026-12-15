@@ -257,8 +257,12 @@ fn draw_title(title: &TitleScreen) -> Vec<DrawOption> {
 fn draw_play_menu() -> Vec<DrawOption> {
     let mut options = Vec::new();
     draw_text(&mut options, "MENU", -0.18, 0.45, 0.016, 0.035);
-    draw_text(&mut options, "COMING SOON", -0.40, 0.05, 0.012, 0.024);
-    draw_text(&mut options, "ESC BACK", -0.25, -0.50, 0.011, 0.018);
+    options.push(DrawOption::Rectangle {
+        destination: Rect::new(-0.56, 0.16, 1.12, 0.25),
+        color: [0.20, 0.43, 0.58, 1.0],
+    });
+    draw_text(&mut options, "CONFIG", -0.24, 0.09, 0.012, 0.024);
+    draw_text(&mut options, "LEFT BACK", -0.29, -0.50, 0.011, 0.018);
     options
 }
 
@@ -289,6 +293,7 @@ fn glyph(character: char) -> [u8; 7] {
         'C' => [14, 17, 16, 16, 16, 17, 14],
         'D' => [30, 17, 17, 17, 17, 17, 30],
         'E' => [31, 16, 16, 30, 16, 16, 31],
+        'F' => [31, 16, 16, 30, 16, 16, 16],
         'G' => [14, 17, 16, 23, 17, 17, 15],
         'H' => [17, 17, 17, 31, 17, 17, 17],
         'I' => [14, 4, 4, 4, 4, 4, 14],

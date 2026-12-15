@@ -9,7 +9,10 @@ pub mod performance;
 pub mod sound;
 pub use crate::performance::PerformanceCounter;
 pub use crate::sound::{SoundId, SoundPlayer, SoundPlayerError};
-pub use menu::{Menu, MenuInput, PlayMenuScreen, TitleScreen, TitleSelection};
+pub use menu::{
+    ConfigScreen, ConfigSelection, Menu, MenuInput, PlayMenuScreen, RootListScreen, TitleScreen,
+    TitleSelection,
+};
 
 const JUDGE_WINDOW: Duration = Duration::from_millis(100);
 
@@ -501,6 +504,8 @@ mod tests {
         mode.receive_menu_input(MenuInput::Confirm);
         assert!(matches!(&mode, GameMode::PlayMenu(_)));
         mode.receive_menu_input(MenuInput::Confirm);
+        assert!(matches!(&mode, GameMode::Config(_)));
+        mode.receive_menu_input(MenuInput::Back);
         assert!(matches!(&mode, GameMode::PlayMenu(_)));
         mode.receive_menu_input(MenuInput::Back);
         assert!(
@@ -569,12 +574,15 @@ impl GamePlayEvents {
 pub struct AppState {
     pub screen_manager: GameMode,
     pub performance: PerformanceCounter,
+    pub resource_status: String,
 }
 
 pub enum GameMode {
     Title(TitleScreen),
     UserSelect(UserSelectScreen),
     PlayMenu(PlayMenuScreen),
+    Config(ConfigScreen),
+    RootList(RootListScreen),
     ModeSelect(ModeSelectScreen),
     PracticeSelect(PracticeSelectScreen),
     SongSelect(SongSelectScreen),
@@ -588,6 +596,8 @@ impl GameMode {
             Self::Title(_) => "TitleScreen",
             Self::UserSelect(_) => "UserSelectScreen",
             Self::PlayMenu(_) => "PlayMenuScreen",
+            Self::Config(_) => "ConfigScreen",
+            Self::RootList(_) => "RootListScreen",
             Self::ModeSelect(_) => "ModeSelectScreen",
             Self::PracticeSelect(_) => "PracticeSelectScreen",
             Self::SongSelect(_) => "SongSelectScreen",

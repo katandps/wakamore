@@ -1,3 +1,4 @@
+use app_config::Config;
 use audio_player::AudioPlayer;
 use debug_window::DebugWindow;
 use loop_manager::LoopManager;
@@ -6,8 +7,11 @@ use play_core::AppState;
 use play_core::GameMode;
 use play_core::MenuInput;
 use play_core::PerformanceCounter;
+use play_core::{ConfigSelection, RootListScreen};
 use play_core::{KeyPressed, KeyReleased, PlayEvent};
 use play_core::{SoundId, SoundPlayer, SoundPlayerError};
+use resource_manager::{ResourceManager, ScanReport};
+use std::sync::mpsc;
 use std::time::Duration;
 use std::time::Instant;
 use winit::{
@@ -20,6 +24,13 @@ use winit::{
 
 pub const MAIN_LOOP_PERIOD: Duration = Duration::from_nanos(1_000_000_000 / 3000);
 pub const RENDER_PERIOD: Duration = Duration::from_nanos(1_000_000_000 / 240);
+const CONFIG_PATH: &str = "config.toml";
+const DATABASE_PATH: &str = "songs.sqlite";
+
+enum ResourceResult {
+    Folder(Result<Option<(Config, bool)>, String>),
+    Scan(Result<ScanReport, String>),
+}
 
 pub struct App {
     main_window: Option<MainWindow>,
@@ -27,6 +38,11 @@ pub struct App {
     app_state: AppState,
     main_loop: LoopManager,
     menu_sound: Option<MenuSound>,
+    config: Config,
+    runtime: tokio::runtime::Runtime,
+    resource_sender: mpsc::Sender<ResourceResult>,
+    resource_receiver: mpsc::Receiver<ResourceResult>,
+    resource_busy: bool,
 }
 
 struct MenuSound {
@@ -45,7 +61,12 @@ impl MenuSound {
 }
 
 impl App {
-    fn new() -> Self {
+    fn new() -> Result<Self, Box<dyn std::error::Error>> {
+        let config = Config::load(CONFIG_PATH)?;
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()?;
+        let (resource_sender, resource_receiver) = mpsc::channel();
         let menu_sound = match AudioPlayer::new().and_then(MenuSound::new) {
             Ok(sound) => Some(sound),
             Err(error) => {
@@ -53,16 +74,22 @@ impl App {
                 None
             }
         };
-        Self {
+        Ok(Self {
             main_window: None,
             debug_window: None,
             app_state: AppState {
                 screen_manager: GameMode::default(),
                 performance: PerformanceCounter::default(),
+                resource_status: String::new(),
             },
             main_loop: LoopManager::new(Instant::now(), MAIN_LOOP_PERIOD),
             menu_sound,
-        }
+            config,
+            runtime,
+            resource_sender,
+            resource_receiver,
+            resource_busy: false,
+        })
     }
 
     fn create_windows(&mut self, event_loop: &ActiveEventLoop) {
@@ -78,6 +105,156 @@ impl App {
             event_loop,
             LoopManager::new(Instant::now(), RENDER_PERIOD),
         )));
+    }
+
+    fn handle_menu(&mut self, input: MenuInput) {
+        if input == MenuInput::Confirm {
+            match &self.app_state.screen_manager {
+                GameMode::Config(screen) if screen.selected() == ConfigSelection::AddFolder => {
+                    if !self.resource_busy {
+                        self.select_folder();
+                    }
+                    return;
+                }
+                GameMode::Config(screen) if screen.selected() == ConfigSelection::Folders => {
+                    self.app_state.screen_manager = GameMode::RootList(RootListScreen::new(
+                        self.config.song_search_roots.clone(),
+                    ));
+                    return;
+                }
+                GameMode::RootList(screen) => {
+                    let root = screen.selected().cloned();
+                    if !self.resource_busy {
+                        if let Some(root) = root {
+                            self.scan_folder(root);
+                        } else {
+                            self.app_state.resource_status = "No folder selected.".to_owned();
+                        }
+                    }
+                    return;
+                }
+                _ => {}
+            }
+        }
+        handle_menu_input(
+            &mut self.app_state.screen_manager,
+            self.menu_sound.as_mut(),
+            input,
+        );
+    }
+
+    fn select_folder(&mut self) {
+        self.resource_busy = true;
+        self.app_state.resource_status = "Select a folder...".to_owned();
+        let sender = self.resource_sender.clone();
+        let window = self.main_window.as_ref().map(|window| window.window);
+        let task = self.runtime.spawn(async move {
+            let mut dialog = rfd::AsyncFileDialog::new().set_title("Select song folder");
+            if let Some(window) = window {
+                dialog = dialog.set_parent(window);
+            }
+            if let Some(folder) = dialog.pick_folder().await {
+                let path = folder.path().to_path_buf();
+                match tokio::task::spawn_blocking(move || {
+                    Config::add_song_search_root(CONFIG_PATH, path)
+                        .map_err(|error| error.to_string())
+                })
+                .await
+                {
+                    Ok(result) => result.map(Some),
+                    Err(error) => Err(format!("Configuration task failed: {error}")),
+                }
+            } else {
+                Ok(None)
+            }
+        });
+        self.runtime.spawn(async move {
+            let result = task
+                .await
+                .unwrap_or_else(|error| Err(format!("Folder selection task failed: {error}")));
+            let _ = sender.send(ResourceResult::Folder(result));
+        });
+    }
+
+    fn scan_folder(&mut self, root: std::path::PathBuf) {
+        self.resource_busy = true;
+        self.app_state.resource_status = format!("Updating database: {}", root.display());
+        let sender = self.resource_sender.clone();
+        let task = self.runtime.spawn(async move {
+            Self::scan_database(DATABASE_PATH, root)
+                .await
+                .map_err(|error| error.to_string())
+        });
+        self.runtime.spawn(async move {
+            let result = task
+                .await
+                .unwrap_or_else(|error| Err(format!("Database task failed: {error}")));
+            let _ = sender.send(ResourceResult::Scan(result));
+        });
+    }
+
+    async fn scan_database(
+        database: impl AsRef<std::path::Path>,
+        root: impl AsRef<std::path::Path>,
+    ) -> Result<ScanReport, resource_manager::Error> {
+        let manager = ResourceManager::open(database).await?;
+        manager.scan_directory(root).await
+    }
+
+    fn receive_resource_results(&mut self) {
+        while let Ok(result) = self.resource_receiver.try_recv() {
+            self.resource_busy = false;
+            match result {
+                ResourceResult::Folder(Ok(Some((config, added)))) => {
+                    self.config = config;
+                    if matches!(self.app_state.screen_manager, GameMode::RootList(_)) {
+                        self.app_state.screen_manager = GameMode::RootList(RootListScreen::new(
+                            self.config.song_search_roots.clone(),
+                        ));
+                    }
+                    self.app_state.resource_status = if added {
+                        "Folder added.".to_owned()
+                    } else {
+                        "Folder is already configured.".to_owned()
+                    };
+                }
+                ResourceResult::Folder(Ok(None)) => {
+                    self.app_state.resource_status = "Folder selection cancelled.".to_owned();
+                }
+                ResourceResult::Scan(Ok(report)) => {
+                    for issue in &report.errors {
+                        log::error!("{}: {}", issue.path.display(), issue.message);
+                    }
+                    for issue in &report.warnings {
+                        log::warn!("{}: {}", issue.path.display(), issue.message);
+                    }
+                    self.app_state.resource_status = format!(
+                        "Updated: {} charts, {} removed, {} errors, {} warnings.{}{}",
+                        report.registered,
+                        report.removed,
+                        report.errors.len(),
+                        report.warnings.len(),
+                        if report.traversal_complete {
+                            ""
+                        } else {
+                            " Incomplete scan; no entries removed."
+                        },
+                        report
+                            .errors
+                            .first()
+                            .map_or_else(String::new, |issue| format!(
+                                " {}: {}",
+                                issue.path.display(),
+                                issue.message
+                            ))
+                    );
+                }
+                ResourceResult::Folder(Err(error)) | ResourceResult::Scan(Err(error)) => {
+                    log::error!("リソース操作に失敗しました: {error}");
+                    self.app_state.resource_status = format!("Error: {error}");
+                }
+            }
+        }
     }
 }
 
@@ -120,11 +297,7 @@ impl ApplicationHandler<PlayEvent> for App {
                     .is_some_and(|window| window.window.id() == window_id)
                     && let Some(input) = menu_input(event.physical_key)
                 {
-                    handle_menu_input(
-                        &mut self.app_state.screen_manager,
-                        self.menu_sound.as_mut(),
-                        input,
-                    );
+                    self.handle_menu(input);
                     return;
                 }
                 let key_event = match event.physical_key {
@@ -181,6 +354,7 @@ impl ApplicationHandler<PlayEvent> for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        self.receive_resource_results();
         let now = Instant::now();
         if self.main_loop.next_loop_is_came(now) {
             self.app_state.performance.record_loop();
@@ -211,6 +385,7 @@ fn menu_input(key: PhysicalKey) -> Option<MenuInput> {
         PhysicalKey::Code(KeyCode::ArrowUp) => Some(MenuInput::Up),
         PhysicalKey::Code(KeyCode::ArrowDown) => Some(MenuInput::Down),
         PhysicalKey::Code(KeyCode::ArrowRight) => Some(MenuInput::Confirm),
+        PhysicalKey::Code(KeyCode::ArrowLeft) => Some(MenuInput::Back),
         PhysicalKey::Code(KeyCode::Escape) => Some(MenuInput::Back),
         _ => None,
     }
@@ -280,7 +455,78 @@ mod tests {
             menu_input(PhysicalKey::Code(KeyCode::Escape)),
             Some(MenuInput::Back)
         );
-        assert_eq!(menu_input(PhysicalKey::Code(KeyCode::ArrowLeft)), None);
+        assert_eq!(
+            menu_input(PhysicalKey::Code(KeyCode::ArrowLeft)),
+            Some(MenuInput::Back)
+        );
+    }
+
+    #[test]
+    fn config_menu_opens_the_configured_folder_list() {
+        let (sender, receiver) = mpsc::channel();
+        let root = std::path::PathBuf::from("music");
+        let mut app = App {
+            main_window: None,
+            debug_window: None,
+            app_state: AppState {
+                screen_manager: GameMode::default(),
+                performance: PerformanceCounter::default(),
+                resource_status: String::new(),
+            },
+            main_loop: LoopManager::new(Instant::now(), MAIN_LOOP_PERIOD),
+            menu_sound: None,
+            config: Config {
+                song_search_roots: vec![root.clone()],
+            },
+            runtime: tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap(),
+            resource_sender: sender,
+            resource_receiver: receiver,
+            resource_busy: false,
+        };
+        for input in [
+            MenuInput::Down,
+            MenuInput::Confirm,
+            MenuInput::Confirm,
+            MenuInput::Down,
+            MenuInput::Confirm,
+        ] {
+            app.handle_menu(input);
+        }
+        assert!(matches!(
+            &app.app_state.screen_manager,
+            GameMode::RootList(list) if list.selected() == Some(&root)
+        ));
+        app.handle_menu(MenuInput::Back);
+        assert!(matches!(app.app_state.screen_manager, GameMode::Config(_)));
+    }
+
+    #[tokio::test]
+    async fn updates_database_for_the_selected_folder() {
+        let temp = tempfile::tempdir().unwrap();
+        let first = temp.path().join("first");
+        let second = temp.path().join("second");
+        std::fs::create_dir(&first).unwrap();
+        std::fs::create_dir(&second).unwrap();
+        std::fs::write(first.join("a.bms"), "#TITLE First\n#BPM 120\n").unwrap();
+        std::fs::write(second.join("b.bms"), "#TITLE Second\n#BPM 120\n").unwrap();
+        let mut screen = GameMode::RootList(RootListScreen::new(vec![first, second.clone()]));
+        screen.receive_menu_input(MenuInput::Down);
+        let GameMode::RootList(list) = screen else {
+            panic!("expected folder list");
+        };
+        let database = temp.path().join("songs.sqlite");
+        let report = App::scan_database(&database, list.selected().unwrap())
+            .await
+            .unwrap();
+        assert_eq!(report.registered, 1);
+        assert!(report.errors.is_empty());
+        let manager = ResourceManager::open(&database).await.unwrap();
+        let songs = manager.songs().await.unwrap();
+        assert_eq!(songs.len(), 1);
+        assert_eq!(songs[0].title.as_deref(), Some("Second"));
+        assert_eq!(songs[0].root, std::fs::canonicalize(second).unwrap());
     }
 }
 
@@ -291,6 +537,6 @@ pub fn main() {
         .expect("イベントループの作成に失敗しました");
     event_loop.set_control_flow(ControlFlow::Poll);
     event_loop
-        .run_app(&mut App::new())
+        .run_app(&mut App::new().expect("設定または非同期処理の初期化に失敗しました"))
         .expect("イベントループの実行に失敗しました");
 }

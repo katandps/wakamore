@@ -5,8 +5,13 @@ edition = "2024"
 
 [dependencies]
 bytemuck = { version = "1.23", features = ["derive"] }
+egui = "0.36.2"
+egui-wgpu = { version = "0.36.2", default-features = false }
+egui-winit = "0.36.2"
+fontdb = "0.23"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 
+log.workspace = true
 wgpu.workspace = true
 winit.workspace = true
 

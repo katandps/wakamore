@@ -9,9 +9,17 @@ winit.workspace = true
 
 env_logger = "0.11.11"
 pollster = "1.0.1"
+rfd = "0.18"
+tokio = { workspace = true, features = ["rt-multi-thread", "time"] }
 
 loop_manager = { path = "../loop_manager" }
+app_config = { path = "../app_config" }
 audio_player = { path = "../audio_player" }
 play_core = { path = "../play_core" }
 debug_window = { path = "../debug_window" }
 main_window = { path = "../main_window" }
+resource_manager = { path = "../resource_manager" }
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { workspace = true, features = ["macros"] }
